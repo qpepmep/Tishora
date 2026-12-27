@@ -225,4 +225,7 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 ПУБЛИКАЦИЯ
 - Ветка main репозитория qpepmep/Tishora: коммит «Release Tishora 0.2.2: Spotify Wave, link playback and cleaner UI», релиз v0.2.2 (latest) с ассетами Tishora.exe (9 626 624 байт, SHA256 6F32FA84CC11E8640DE8B7CF372FFDA82FBA40A0CF608E43B430C818537BB48D) и Tishora-android.apk (0.2.0, 26 775 217 байт).
 - GitHub Pages (docs/): сайт обновлён до 0.2.2.
+- Коммит 0f655a2d4e8db1ec3442c32dc547442477972803 (main и тег v0.2.2).
+- Проверено после публикации: GitHub API releases/latest отдаёт v0.2.2 (не draft, не prerelease), digest Tishora.exe sha256:6f32fa84…bb48d; скачивание releases/latest/download/Tishora.exe и Tishora-android.apk совпало по размеру и SHA-256. APK при загрузке через gh получил имя Tishora-android-0.2.0.apk и был переименован в Tishora-android.apk через PATCH assets API.
+- GitHub Pages: сборка для 0f655a2 завершена (status built); https://qpepmep.github.io/Tishora/ отдаёт 0.2.2 (index.html, releases.json, js/releases-data.js проверены).
 - C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.

@@ -1,8 +1,21 @@
 # Tishora Changelog
 
-Every Tishora release, from the first one to the current one. The current version is **0.2.1** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
+Every Tishora release, from the first one to the current one. The current version is **0.2.2** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
 
 [← README (English)](README.en.md) · [Русская версия](CHANGELOG.md)
+
+## 0.2.2 — Spotify: Wave, link playback and a cleaner UI
+
+**December 28, 2026.** Tishora gets a separate Spotify Wave, lets you play Spotify tracks from a link without signing in or Premium, and makes Spotify setup clearer. The UI now shows covers in search results, a live Discord RPC status and a wave icon without the blue tile. Android stays at 0.2.0; the 0.2.0 APK is attached to the release.
+
+- **Spotify Wave:** a separate source next to Yandex My Wave and VK Mix, built from top tracks (4 weeks and 6 months), recently played and saved tracks, favourite artists and genres via `/artists?ids=` and search by them. It works without Spotify's removed Recommendations API and loads more tracks as you listen.
+- **Spotify by link — no sign-in, Client ID or Premium:** in the Spotify card (Settings → Services → Spotify), paste a track link (`https://open.spotify.com/track/…`, including `/intl-xx/track/…`, or a `spotify:track:…` URI) and press “Play preview”. Tishora reads the public embed page without authorization, saves the track (up to 30) and immediately plays its 30-second preview; the full track opens in Spotify (a free account is enough). Saved links appear on Home and in Library and take part in history and the offline wave.
+- **Spotify sign-in:** the Client ID can be built into the app with the `TISHORA_SPOTIFY_CLIENT_ID` build variable (Windows and Android) for one-click sign-in, with Client ID and Redirect URI fields moved to Advanced settings and only needed for your own app or another account. Without a built-in ID, the card shows step-by-step Spotify setup instructions, a “Copy” button for the Redirect URI and fields for your own Client ID.
+- **Spotify and the 2026 API:** playlists use `/playlists/{id}/items` (`items[].item`), Spotify-owned editorial playlists (`403`/`404`) are skipped, search pages by 10 tracks, and `product` is no longer requested. The Web API no longer returns `preview_url`, so the 30-second preview is fetched lazily on playback from `open.spotify.com/embed/track/{id}` and cached; if a track has no preview, the player skips a couple of tracks and offers to open the track in Spotify.
+- **Clear errors and session handling:** new `user-top-read` and `user-read-recently-played` scopes, friendly hints for `invalid_grant` (refresh tokens last 6 months), `invalid_client`, `429`, `403` (owner's Premium / up to 5 users in User Management on the Personal tier) and the Business tier needed for all users; the Spotify card offers “Log in again” when the token lacks wave scopes.
+- **Interface:** search results now show covers for artists, albums and playlists; Settings → Appearance shows a live Discord RPC connection status under the switch; the My Wave icon is just equalizer bars, without the blue tile.
+- **Stability:** the Rust build now compiles with zero warnings (down from 73) and unused code has been removed; behaviour is unchanged.
+- **Android:** the sources received Spotify Wave, lazy previews, search and sign-in with a built-in Client ID; the version stays 0.2.0 and the 0.2.0 APK is attached to the release.
 
 ## 0.2.1 — A new look for the Windows app
 

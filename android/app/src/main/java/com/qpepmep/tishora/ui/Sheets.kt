@@ -105,6 +105,7 @@ fun WaveSettingsSheet(
     val preset = wavePreset(state.waveMood)
     val activeProvider = store.activeWaveProvider()
     val isVk = activeProvider == "vk"
+    val isSpotify = activeProvider == "spotify"
     val vkSettings by vm.vkMixSettings.collectAsState()
 
     ModalBottomSheet(
@@ -144,7 +145,7 @@ fun WaveSettingsSheet(
             }
             Spacer(Modifier.height(2.dp))
 
-            if (store.providers.yandex.isConnected || store.providers.vk.isConnected) {
+            if (store.providers.yandex.isConnected || store.providers.vk.isConnected || store.providers.spotify.isConnected) {
                 SectionLabel("Источник волны")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     TishoraChip(
@@ -158,6 +159,12 @@ fun WaveSettingsSheet(
                         selected = activeProvider == "vk",
                         onClick = { vm.setWaveProvider("vk") },
                         enabled = store.providers.vk.isConnected,
+                    )
+                    TishoraChip(
+                        text = "Spotify · Волна",
+                        selected = activeProvider == "spotify",
+                        onClick = { vm.setWaveProvider("spotify") },
+                        enabled = store.providers.spotify.isConnected,
                     )
                 }
                 Spacer(Modifier.height(2.dp))
@@ -193,6 +200,10 @@ fun WaveSettingsSheet(
                 Spacer(Modifier.height(6.dp))
                 NoticeBanner(
                     "«Любой жанр» — персональный поток VK Микса: настроение, узнаваемость и язык уходят в VK. Для выбранного жанра Tishora берёт чарт VK и порцию Микса и подбирает треки с учётом этих настроек.",
+                )
+            } else if (isSpotify) {
+                NoticeBanner(
+                    "Волна Spotify: топ-треки за 4 недели и полгода, недавние прослушивания, любимые исполнители и жанры. Играют 30-секундные превью, а полные треки открываются в Spotify. Собственных настроек у волны нет.",
                 )
             } else {
                 SectionLabel("Настроение")

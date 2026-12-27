@@ -27,6 +27,7 @@ import com.qpepmep.tishora.data.findTrack
 import com.qpepmep.tishora.data.isPlayable
 import com.qpepmep.tishora.data.rememberTracks
 import com.qpepmep.tishora.net.ApiException
+import com.qpepmep.tishora.net.SpotifyApi
 import com.qpepmep.tishora.net.USER_AGENT
 import com.qpepmep.tishora.net.VkApi
 import com.qpepmep.tishora.net.YandexApi
@@ -100,6 +101,8 @@ class PlayerManager private constructor(
 
     /** Какие треки Яндекс отдал только как предпросмотр (id трека → true). */
     private val previewFlags = ConcurrentHashMap<String, Boolean>()
+    /** Сколько подряд треков Spotify остались без превью — после трёх пропусков показываем ошибку. */
+    private var spotifyPreviewFailStreak = 0
     private val repoRef: TishoraRepository get() = repo
 
     private val resolveListener: (String, Boolean) -> Unit = { id, preview ->
@@ -214,7 +217,45 @@ class PlayerManager private constructor(
                     throw IOException("VK: ${e.message ?: "не удалось получить поток"}")
                 }
             }
+            "spotify" -> {
+                // Spotify больше не отдаёт preview_url в Web API: если ссылки на превью
+                // ещё нет, лениво достаём её из embed-плеера и запоминаем в настройках.
+                val cached = store.findTrack("spotify:$trackId")?.src?.takeIf { it.isNotBlank() }
+                try {
+                    val url = cached ?: SpotifyApi.previewUrl(trackId).also { persistSpotifyPreview(trackId, it) }
+                    request.buildUpon().setUri(Uri.parse(url)).build()
+                } catch (e: ApiException) {
+                    throw IOException(e.message)
+                } catch (e: Exception) {
+                    throw IOException("Spotify: ${e.message ?: "не удалось получить превью"}")
+                }
+            }
             else -> request
+        }
+    }
+
+    /** Запоминает найденное 30-секундное превью Spotify в библиотеке и extras. */
+    private fun persistSpotifyPreview(providerId: String, url: String) {
+        repoRef.update { s ->
+            var changed = false
+            fun patch(list: List<Track>): List<Track> = list.map { t ->
+                if (t.provider == "spotify" && t.providerId == providerId && t.src.isNullOrBlank()) {
+                    changed = true
+                    t.copy(src = url, playable = true)
+                } else {
+                    t
+                }
+            }
+            val libTracks = patch(s.providers.spotifyLib.tracks)
+            val extras = patch(s.extras)
+            if (!changed) {
+                s
+            } else {
+                s.copy(
+                    providers = s.providers.copy(spotifyLib = s.providers.spotifyLib.copy(tracks = libTracks)),
+                    extras = extras,
+                )
+            }
         }
     }
 
@@ -241,6 +282,14 @@ class PlayerManager private constructor(
     private fun playbackUri(track: Track): Uri = when (track.provider) {
         "yandex" -> Uri.Builder().scheme("tishora").authority("yandex").appendPath(track.providerId).build()
         "vk" -> Uri.Builder().scheme("tishora").authority("vk").appendPath(track.providerId).build()
+        "spotify" -> {
+            val src = track.src?.takeIf { it.isNotBlank() }
+            if (src != null) {
+                Uri.parse(src)
+            } else {
+                Uri.Builder().scheme("tishora").authority("spotify").appendPath(track.providerId).build()
+            }
+        }
         "local" -> Uri.fromFile(File(track.path.orEmpty()))
         else -> Uri.parse(track.src.orEmpty())
     }
@@ -575,6 +624,7 @@ class PlayerManager private constructor(
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying) spotifyPreviewFailStreak = 0
         refreshPosition()
         publish()
     }
@@ -614,6 +664,16 @@ class PlayerManager private constructor(
             "${ProviderMeta.label(provider)}: $msg"
         } else {
             msg
+        }
+        // Spotify: если у трека нет 30-секундного превью, пропускаем пару треков подряд;
+        // если превью нет у всей подборки — показываем ошибку с кнопкой «Открыть в Spotify».
+        if (provider == "spotify" && friendly.contains("превью") && player.hasNextMediaItem()) {
+            spotifyPreviewFailStreak++
+            if (spotifyPreviewFailStreak <= 3) {
+                player.seekToNextMediaItem()
+                player.play()
+                return
+            }
         }
         _state.value = _state.value.copy(
             error = PlaybackError(

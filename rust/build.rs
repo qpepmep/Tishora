@@ -7,6 +7,9 @@ fn main() {
     );
     let icon = manifest_dir.join("../icon.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
+    // Встроенный Client ID Spotify (необязательно): задаётся переменной окружения
+    // TISHORA_SPOTIFY_CLIENT_ID при сборке и попадает в бинарник через option_env!.
+    println!("cargo:rerun-if-env-changed=TISHORA_SPOTIFY_CLIENT_ID");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

@@ -79,6 +79,7 @@ fun HomeScreen(
     val preset = wavePreset(state.waveMood)
     val activeProvider = store.activeWaveProvider()
     val isVk = activeProvider == "vk"
+    val isSpotify = activeProvider == "spotify"
     val vkSettings by vm.vkMixSettings.collectAsState()
     val currentWaveTrackId = playback.currentTrack?.id
     val wavePlaying = playback.isPlaying && currentWaveTrackId != null &&
@@ -152,7 +153,11 @@ fun HomeScreen(
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (isVk) "ВК Микс" else "Моя волна",
+                        when {
+                            isVk -> "ВК Микс"
+                            isSpotify -> "Волна Spotify"
+                            else -> "Моя волна"
+                        },
                         color = palette.text,
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -167,10 +172,11 @@ fun HomeScreen(
                 when (wave.source) {
                     "yandex" -> SourcePill("Яндекс Rotor")
                     "vk" -> SourcePill("VK Микс")
+                    "spotify" -> SourcePill("Волна Spotify")
                     "local" -> SourcePill("Локальная подборка")
                 }
             }
-            if (store.providers.yandex.isConnected || store.providers.vk.isConnected) {
+            if (store.providers.yandex.isConnected || store.providers.vk.isConnected || store.providers.spotify.isConnected) {
                 Spacer(Modifier.height(10.dp))
                 Column(
                     modifier = Modifier
@@ -197,6 +203,12 @@ fun HomeScreen(
                             onClick = { vm.setWaveProvider("vk") },
                             enabled = store.providers.vk.isConnected,
                         )
+                        TishoraChip(
+                            text = "Spotify · Волна",
+                            selected = activeProvider == "spotify",
+                            onClick = { vm.setWaveProvider("spotify") },
+                            enabled = store.providers.spotify.isConnected,
+                        )
                     }
                 }
             }
@@ -214,6 +226,8 @@ fun HomeScreen(
                     } else {
                         "Без треков из плейлистов — только персональный поток VK Микса."
                     }
+                } else if (isSpotify) {
+                    "Любимые исполнители и жанры из ваших топ-треков, недавних прослушиваний и новинок Spotify. Играют 30-секундные превью, полные треки открываются в Spotify."
                 } else {
                     preset.hint
                 },
@@ -230,7 +244,7 @@ fun HomeScreen(
                         if (labels.isNotEmpty()) add("${category.title}: ${labels.joinToString(", ")}")
                     }
                     waveGenre(state.waveVkGenre).takeIf { it.rotorSeed != null }?.let { add("Жанр: ${it.label.lowercase()}") }
-                } else {
+                } else if (!isSpotify) {
                     WAVE_DIVERSITY.firstOrNull { it.id == state.waveDiversity && it.seed != null }?.let { add("Разнообразие: ${it.label.lowercase()}") }
                     WAVE_LANGUAGES.firstOrNull { it.id == state.waveLanguage && it.seed != null }?.let { add("Язык: ${it.label.lowercase()}") }
                     WAVE_GENRES.firstOrNull { it.id == state.waveYandexGenre && it.rotorSeed != null }?.let { add("Жанр: ${it.label.lowercase()}") }
@@ -322,7 +336,11 @@ fun HomeScreen(
             ) {
                 PrimaryButton(
                     text = if (waveLoadingFirst(wave)) {
-                        if (isVk) "Собираем ВК Микс…" else "Собираем волну…"
+                        when {
+                            isVk -> "Собираем ВК Микс…"
+                            isSpotify -> "Собираем волну Spotify…"
+                            else -> "Собираем волну…"
+                        }
                     } else if (wavePlaying) "Играет волна" else "Слушать волну",
                     onClick = {
                         if (wavePlaying) vm.player.pause() else vm.playWave()
@@ -353,7 +371,7 @@ fun HomeScreen(
         }
 
         // ---------------------------------------------------------- Настроения (Моя волна Яндекса / локальная)
-        if (!isVk) {
+        if (!isVk && !isSpotify) {
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -400,7 +418,11 @@ fun HomeScreen(
                     CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        if (isVk) "Собираем ВК Микс под ваши настройки…" else "Собираем волну под ваше настроение…",
+                        when {
+                            isVk -> "Собираем ВК Микс под ваши настройки…"
+                            isSpotify -> "Собираем волну Spotify по вашим топ-трекам, исполнителям и жанрам…"
+                            else -> "Собираем волну под ваше настроение…"
+                        },
                         color = palette.text2,
                         style = MaterialTheme.typography.bodySmall,
                     )

@@ -156,7 +156,10 @@ class ModelsTest {
         assertTrue(Track(provider = "vk").isPlayable())
         assertFalse(Track(provider = "local", path = null).isPlayable())
         assertTrue(Track(provider = "local", path = "/a.mp3").isPlayable())
-        assertFalse(Track(provider = "spotify", src = null).isPlayable())
+        // Spotify: превью достаётся лениво при воспроизведении, если трек не помечен недоступным.
+        assertTrue(Track(provider = "spotify", src = null).isPlayable())
+        assertTrue(Track(provider = "spotify", src = null, playable = true).isPlayable())
+        assertFalse(Track(provider = "spotify", src = null, playable = false).isPlayable())
         assertTrue(Track(provider = "spotify", src = "https://p.scdn.co/preview").isPlayable())
         assertFalse(Track(provider = "other", src = null).isPlayable())
         assertTrue(Track(provider = "other", src = "https://example/stream").isPlayable())

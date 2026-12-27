@@ -81,6 +81,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qpepmep.tishora.AppViewModel
 import com.qpepmep.tishora.data.Store
+import com.qpepmep.tishora.net.SpotifyApi
 import com.qpepmep.tishora.net.SpotifyAuth
 import com.qpepmep.tishora.net.USER_AGENT
 import com.qpepmep.tishora.net.VkApi
@@ -580,7 +581,11 @@ private fun SpotifyAuthSheet(vm: AppViewModel, store: Store, onDismiss: () -> Un
     val auth by vm.spotifyAuth.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val builtin = SpotifyApi.hasBuiltinClient()
     var clientId by rememberSaveable { mutableStateOf(store.providers.spotify.clientId) }
+    // Если со старой версии сохранён свой Client ID — сразу показываем расширенные
+    // настройки, чтобы его можно было очистить и перейти на встроенный ID Tishora.
+    var showAdvanced by rememberSaveable { mutableStateOf(!builtin || clientId.isNotBlank()) }
     val latestClientId by rememberUpdatedState(clientId)
 
     DisposableEffect(Unit) {
@@ -612,76 +617,106 @@ private fun SpotifyAuthSheet(vm: AppViewModel, store: Store, onDismiss: () -> Un
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            SheetHeader("spotify", "Spotify", "Вход по PKCE · нужен свой Client ID приложения")
+            SheetHeader(
+                "spotify",
+                "Spotify",
+                if (builtin) "Вход по PKCE · в один клик" else "Вход по PKCE · нужен свой Client ID приложения",
+            )
             when {
                 auth.connected -> {
-                    SuccessBlock("Вход выполнен", "Токены сохранены. Синхронизируем лайки и плейлисты…")
+                    SuccessBlock("Вход выполнен", "Токены сохранены. Синхронизируем лайки, плейлисты и «Волну Spotify»…")
                 }
                 else -> {
                     Panel(color = palette.surface2, corner = 16.dp, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                         Text(
-                            text = "Spotify разрешает Web API только владельцу приложения с подпиской Spotify Premium, а остальные аккаунты нужно добавить в User Management (до 5 человек). Вход и продление токена работают и без этого.",
+                            text = if (builtin) {
+                                "Нажмите «Войти через Spotify» — откроется страница Spotify. После согласия Tishora сама получит токен, синхронизирует библиотеку и плейлисты, включит поиск и отдельную «Волну Spotify». Играют 30-секундные превью, полные треки открываются в Spotify."
+                            } else {
+                                "Spotify разрешает Web API только владельцу приложения с подпиской Spotify Premium, а остальные аккаунты нужно добавить в User Management (до 5 человек). Вход и продление токена работают и без этого."
+                            },
                             color = palette.text2,
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         )
                     }
-                    StepRow(1, "Создайте приложение в Spotify Developer Dashboard (Create app).")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.surface2)
-                            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
-                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("2. Добавьте Redirect URI", color = palette.text2, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = SpotifyAuth.DEFAULT_REDIRECT_URI,
-                                    color = palette.accent,
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(SpotifyAuth.DEFAULT_REDIRECT_URI))
-                                    vm.showMessage("Redirect URI скопирован")
+                    if (showAdvanced) {
+                        if (builtin) {
+                            Text(
+                                text = if (clientId.isNotBlank()) {
+                                    "Сейчас используется ваш Client ID. Очистите поле ниже, чтобы войти через встроенный Client ID Tishora."
+                                } else {
+                                    "Встроенный Client ID Tishora в тарифе Spotify Personal работает для владельца приложения и до 5 аккаунтов из User Management. Для остальных аккаунтов укажите Client ID своего приложения (для всех пользователей Spotify выдаёт Client ID только приложениям Business-тарифа)."
                                 },
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Скопировать Redirect URI", tint = palette.text2, modifier = Modifier.size(18.dp))
+                                color = palette.text2,
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            )
+                            StepRow(1, "Создайте своё приложение в Spotify Developer Dashboard (Create app), если хотите подключить другой аккаунт.")
+                        } else {
+                            StepRow(1, "Создайте приложение в Spotify Developer Dashboard (Create app).")
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surface2)
+                                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "2. Добавьте Redirect URI",
+                                        color = palette.text2,
+                                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = SpotifyAuth.DEFAULT_REDIRECT_URI,
+                                        color = palette.accent,
+                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(SpotifyAuth.DEFAULT_REDIRECT_URI))
+                                        vm.showMessage("Redirect URI скопирован")
+                                    },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Скопировать Redirect URI", tint = palette.text2, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
+                        StepRow(
+                            3,
+                            if (builtin) "Скопируйте Client ID своего приложения и вставьте сюда (пусто — встроенный Client ID Tishora)." else "Скопируйте Client ID приложения и вставьте его сюда. Затем нажмите «Войти через Spotify».",
+                        )
+                        OutlinedTextField(
+                            value = clientId,
+                            onValueChange = { if (!auth.busy) clientId = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !auth.busy,
+                            singleLine = true,
+                            label = { Text("Client ID") },
+                            placeholder = { Text(if (builtin) "Пусто — встроенный Client ID Tishora" else "Например, 1a2b3c4d5e6f…") },
+                            shape = RoundedCornerShape(14.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.accent,
+                                unfocusedBorderColor = palette.borderStrong,
+                                disabledBorderColor = palette.border,
+                                focusedContainerColor = palette.surface2,
+                                unfocusedContainerColor = palette.surface2,
+                                disabledContainerColor = palette.surface2,
+                                cursorColor = palette.accent,
+                                focusedTextColor = palette.text,
+                                unfocusedTextColor = palette.text,
+                                disabledTextColor = palette.text3,
+                                focusedLabelColor = palette.accent,
+                                unfocusedLabelColor = palette.text2,
+                                disabledLabelColor = palette.text3,
+                            ),
+                        )
                     }
-                    StepRow(3, "Скопируйте Client ID приложения и вставьте его сюда. Затем нажмите «Войти через Spotify».")
-                    OutlinedTextField(
-                        value = clientId,
-                        onValueChange = { if (!auth.busy) clientId = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !auth.busy,
-                        singleLine = true,
-                        label = { Text("Client ID") },
-                        placeholder = { Text("Например, 1a2b3c4d5e6f…") },
-                        shape = RoundedCornerShape(14.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.accent,
-                            unfocusedBorderColor = palette.borderStrong,
-                            disabledBorderColor = palette.border,
-                            focusedContainerColor = palette.surface2,
-                            unfocusedContainerColor = palette.surface2,
-                            disabledContainerColor = palette.surface2,
-                            cursorColor = palette.accent,
-                            focusedTextColor = palette.text,
-                            unfocusedTextColor = palette.text,
-                            disabledTextColor = palette.text3,
-                            focusedLabelColor = palette.accent,
-                            unfocusedLabelColor = palette.text2,
-                            disabledLabelColor = palette.text3,
-                        ),
-                    )
                     if (auth.error != null) {
                         ErrorBanner(message = auth.error.orEmpty())
                     }
@@ -692,6 +727,18 @@ private fun SpotifyAuthSheet(vm: AppViewModel, store: Store, onDismiss: () -> Un
                         loading = auth.busy,
                         icon = Icons.Rounded.OpenInNew,
                     )
+                    if (builtin && !auth.busy) {
+                        TextButton(
+                            onClick = { showAdvanced = !showAdvanced },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (showAdvanced) "Скрыть расширенные настройки" else "Расширенные настройки (свой Client ID)",
+                                color = palette.accent,
+                                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
                     if (auth.busy) {
                         SecondaryButton(
                             text = "Отменить вход",
@@ -705,7 +752,7 @@ private fun SpotifyAuthSheet(vm: AppViewModel, store: Store, onDismiss: () -> Un
                         )
                     } else {
                         Text(
-                            text = "Откроется браузер. После входа Tishora импортирует лайки и плейлисты. Воспроизводятся только 30-секундные превью, которые отдаёт Spotify; полные треки открываются в приложении Spotify.",
+                            text = "Откроется браузер. После входа Tishora загрузит лайки и плейлисты, включит поиск и «Волну Spotify». Играют 30-секундные превью; полные треки открываются в приложении Spotify.",
                             color = palette.text3,
                             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         )

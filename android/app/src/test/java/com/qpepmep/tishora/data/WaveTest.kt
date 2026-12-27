@@ -141,17 +141,18 @@ class WaveTest {
     @Test
     fun buildLocalWave_skipsUnplayableTracks() {
         val playable = (1..4).map { localTrack(it, "Тихая песня $it") }
-        val spotifyWithoutPreview = Track(
+        val spotifyUnavailable = Track(
             id = "spotify:1",
             provider = "spotify",
-            title = "Без превью",
+            title = "Недоступен",
             src = null,
+            playable = false,
         )
         val yandex = tr("yandex:1", "Яндекс трек")
         val store = Store(
             state = AppState(history = playable.map { it.id } + yandex.id),
-            local = playable + spotifyWithoutPreview,
-            extras = listOf(spotifyWithoutPreview, yandex),
+            local = playable + spotifyUnavailable,
+            extras = listOf(spotifyUnavailable, yandex),
         )
 
         val result = buildLocalWave(store, "auto", "default", "default", "any", seed = 7L)
@@ -160,6 +161,29 @@ class WaveTest {
         assertFalse(result.tracks.any { it.id == "spotify:1" })
         assertTrue(result.tracks.any { it.id == "yandex:1" })
         assertEquals(5, result.tracks.map { it.id }.distinct().size)
+    }
+
+    @Test
+    fun buildLocalWave_keepsSpotifyTrackForLazyPreview() {
+        // Spotify больше не отдаёт preview_url: трек без src, но не помеченный
+        // недоступным, попадает в локальную волну — превью найдётся при проигрывании.
+        val local = (1..3).map { localTrack(it, "Тихая песня $it") }
+        val lazy = Track(
+            id = "spotify:lazy",
+            provider = "spotify",
+            providerId = "lazy",
+            title = "Тихая песня",
+            artist = "Артист",
+            src = null,
+            playable = true,
+        )
+        val store = Store(
+            state = AppState(history = local.map { it.id } + lazy.id),
+            local = local,
+            extras = listOf(lazy),
+        )
+        val result = buildLocalWave(store, "calm", "default", "default", "any", seed = 11L)
+        assertTrue(result.tracks.any { it.id == "spotify:lazy" })
     }
 
     @Test

@@ -154,9 +154,12 @@ fun SettingsScreen(
             corner = 20.dp,
             contentPadding = PaddingValues(6.dp),
         ) {
-            val isVk = store.activeWaveProvider() == "vk"
+            val waveProvider = store.activeWaveProvider()
+            val isVk = waveProvider == "vk"
             val filters = buildList {
-                if (isVk) {
+                if (waveProvider == "spotify") {
+                    add("Волна Spotify")
+                } else if (isVk) {
                     add("ВК Микс")
                     WAVE_GENRES.firstOrNull { it.id == state.waveVkGenre && it.rotorSeed != null }?.let { add(it.label) }
                 } else {

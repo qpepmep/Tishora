@@ -25,10 +25,35 @@ const YANDEX_API: &str = "https://api.music.yandex.net";
 const VK_MOBILE_CLIENT_ID: &str = "6767438";
 pub const VK_AUTH_URL: &str = "https://oauth.vk.ru/authorize?client_id=6767438&scope=audio%2Coffline&redirect_uri=https%3A%2F%2Foauth.vk.ru%2Fblank.html&display=page&response_type=token&revoke=1";
 
-pub const SPOTIFY_SCOPES: &str = "user-read-private playlist-read-private playlist-read-collaborative user-library-read";
+pub const SPOTIFY_SCOPES: &str = "user-read-private playlist-read-private playlist-read-collaborative user-library-read user-top-read user-read-recently-played";
 const SPOTIFY_TOKEN: &str = "https://accounts.spotify.com/api/token";
 const SPOTIFY_API: &str = "https://api.spotify.com";
 pub const SPOTIFY_REDIRECT: &str = "http://127.0.0.1:47317/__tishora/spotify/callback";
+
+/// Встроенный Client ID приложения Tishora (public PKCE-клиент, без секрета).
+/// Задаётся при сборке переменной окружения `TISHORA_SPOTIFY_CLIENT_ID`
+/// (см. `build.rs`). Если он задан, пользователю не нужно создавать своё
+/// приложение в Spotify Developer Dashboard и вводить Client ID вручную.
+/// Пустая строка — встроенного Client ID нет, используется Client ID из настроек.
+pub const SPOTIFY_DEFAULT_CLIENT_ID: &str = match option_env!("TISHORA_SPOTIFY_CLIENT_ID") {
+    Some(v) => v,
+    None => "",
+};
+
+/// Есть ли у сборки встроенный Client ID Spotify.
+pub fn spotify_has_builtin_client() -> bool {
+    !SPOTIFY_DEFAULT_CLIENT_ID.trim().is_empty()
+}
+
+/// Итоговый Client ID: пользовательский (расширенные настройки) важнее встроенного.
+pub fn spotify_effective_client_id(user_client_id: &str) -> String {
+    let user = user_client_id.trim();
+    if user.is_empty() {
+        SPOTIFY_DEFAULT_CLIENT_ID.trim().to_string()
+    } else {
+        user.to_string()
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Imported {
@@ -187,12 +212,6 @@ fn md5_hex(input: &str) -> String {
     h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-pub fn sha256_hex_bytes(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.finalize().iter().map(|b| format!("{:02x}", b)).collect()
-}
-
 fn base64url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -205,22 +224,31 @@ pub fn spotify_friendly_error(raw: &str) -> String {
         return "Не удалось связаться со Spotify. Проверьте подключение к интернету.".into();
     }
     if lower.contains("invalid_grant") {
-        return "Сессия или код входа Spotify устарели. Нажмите «Войти через Spotify» ещё раз.".into();
+        return "Сессия входа Spotify истекла (refresh-токен Spotify действует 6 месяцев). Нажмите «Войти через Spotify» ещё раз.".into();
+    }
+    if lower.contains("invalid_client") || (lower.contains("client_id") && raw.starts_with("HTTP 400")) {
+        return "Spotify не принял Client ID приложения. Проверьте Client ID в расширенных настройках Spotify или войдите заново.".into();
     }
     if raw.starts_with("HTTP 429") {
-        return "Слишком много запросов к Spotify. Подождите немного и повторите.".into();
+        return "Слишком много запросов к Spotify (лимит приложения). Подождите минуту и повторите.".into();
     }
     if lower.contains("premium subscription required") || lower.contains("active premium") {
         return "Spotify разрешает API только владельцу приложения с активной подпиской Spotify Premium. Оформите Premium на аккаунте, где создано приложение, и нажмите «Синхронизировать» ещё раз.".into();
     }
     if lower.contains("not registered") || lower.contains("may not be registered") {
-        return "Этот аккаунт Spotify не добавлен в приложение. В Spotify Developer Dashboard откройте приложение → User Management и добавьте аккаунт (до 5 пользователей).".into();
+        return "Этот аккаунт Spotify не добавлен в приложение. В тарифе Personal Spotify разрешает вход только владельцу и до 5 пользователей из User Management приложения в Spotify Developer Dashboard.".into();
+    }
+    if raw.starts_with("HTTP 404") {
+        return "Spotify не нашёл запрошенный ресурс (404). Плейлисты самого Spotify закрыты для Web API — это нормально, остальные треки продолжают работать.".into();
+    }
+    if raw.starts_with("HTTP 403") {
+        return "Spotify запретил запрос (403). В тарифе Personal API доступен только владельцу приложения и до 5 пользователям из User Management; для остальных нужно приложение Business-тарифа.".into();
     }
     if raw.starts_with("HTTP 400") {
         return "Spotify отклонил запрос. Проверьте Client ID и Redirect URI в настройках приложения Spotify.".into();
     }
-    if raw.starts_with("HTTP 401") || raw.starts_with("HTTP 403") {
-        return "Spotify отклонил запрос. Проверьте Client ID, Redirect URI или войдите заново.".into();
+    if raw.starts_with("HTTP 401") {
+        return "Spotify отклонил запрос. Войдите через Spotify заново.".into();
     }
     if raw.starts_with("HTTP 5") {
         return "Сервис Spotify временно недоступен. Попробуйте ещё раз чуть позже.".into();
@@ -229,7 +257,10 @@ pub fn spotify_friendly_error(raw: &str) -> String {
 }
 
 fn map_spotify_track(t: &Value) -> Option<Track> {
-    if t.is_null() || t.get("is_local").and_then(|x| x.as_bool()).unwrap_or(false) {
+    if t.is_null()
+        || t.get("is_local").and_then(|x| x.as_bool()).unwrap_or(false)
+        || t.get("type").and_then(Value::as_str) == Some("episode")
+    {
         return None;
     }
     let id = field(t, "id");
@@ -242,7 +273,15 @@ fn map_spotify_track(t: &Value) -> Option<Track> {
     let artist = t.get("artists").and_then(|a| a.as_array()).map(|a| {
         a.iter().filter_map(|x| x.get("name").and_then(|n| n.as_str())).collect::<Vec<_>>().join(", ")
     }).unwrap_or_default();
+    // С 2026 года Spotify убрал preview_url из Web API: поле больше не приходит,
+    // а 30-секундное превью Tishora получает лениво со страницы embed-плеера
+    // в момент воспроизведения (см. spotify_preview_url). Если поле всё же
+    // пришло (старые ответы, тесты) — используем его сразу.
     let preview = t.get("preview_url").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    let playable = preview.is_some() || t.get("is_playable").and_then(Value::as_bool).unwrap_or(true);
+    let external_url = t.get("external_urls").and_then(|e| e.get("spotify")).and_then(|x| x.as_str())
+        .map(String::from)
+        .unwrap_or_else(|| format!("https://open.spotify.com/track/{}", id));
     Some(Track {
         id: format!("spotify:{}", id),
         provider: "spotify".into(),
@@ -252,13 +291,183 @@ fn map_spotify_track(t: &Value) -> Option<Track> {
         album: field(&album, "name"),
         cover,
         duration: t.get("duration_ms").and_then(|x| x.as_f64()).unwrap_or(0.0) / 1000.0,
-        playable: Some(preview.is_some()),
+        playable: Some(playable),
         src: preview,
-        external_url: t.get("external_urls").and_then(|e| e.get("spotify")).and_then(|x| x.as_str()).map(String::from),
+        external_url: Some(external_url),
         year: album.get("release_date").and_then(|x| x.as_str()).and_then(|s| s.get(..4)).and_then(|s| s.parse::<i64>().ok()),
         genre: genre_value(album.get("genres")),
         ..Default::default()
     })
+}
+
+/// Элемент `/playlists/{id}/items`: с 2026 года трек лежит в `item`,
+/// а `track` оставлен Spotify как устаревший fallback.
+fn spotify_playlist_entry(it: &Value) -> Option<&Value> {
+    it.get("item")
+        .filter(|v| v.is_object())
+        .or_else(|| it.get("track").filter(|v| v.is_object()))
+}
+
+/// Достаёт ссылку на 30-секундное mp3-превью из JSON внутри HTML-страницы
+/// embed-плеера Spotify (`"audioPreview":{"url":"https://p.scdn.co/..."}`).
+/// Возвращает None, если превью у трека нет (`"audioPreview":null`).
+pub fn parse_spotify_embed_preview(html: &str) -> Option<String> {
+    let key = "\"audioPreview\"";
+    let idx = html.find(key)?;
+    let after_key = html[idx + key.len()..].trim_start();
+    let obj = after_key.strip_prefix(':')?.trim_start().strip_prefix('{')?;
+    let url_pos = obj.find("\"url\"")?;
+    // Поле url должно идти до закрытия объекта audioPreview — иначе это уже другое поле.
+    if obj[..url_pos].contains('}') {
+        return None;
+    }
+    let after_url = obj[url_pos + 5..].trim_start().strip_prefix(':')?.trim_start();
+    let after_quote = after_url.strip_prefix('"')?;
+    let end = after_quote.find('"')?;
+    // В JSON внутри страницы ссылка может быть экранирована: "https:\/\/p.scdn.co\/...".
+    let url = after_quote[..end]
+        .replace("\\/", "/")
+        .replace("\\u0026", "&");
+    if !url.starts_with("https://") {
+        return None;
+    }
+    if url.contains("p.scdn.co") || url.contains("spotify") {
+        Some(url)
+    } else {
+        None
+    }
+}
+
+/// Достаёт ID трека Spotify из ссылки `https://open.spotify.com/track/...`
+/// (в том числе с `/intl-xx/` и параметрами `?si=`) или URI `spotify:track:...`.
+pub fn spotify_track_id_from_link(link: &str) -> Option<String> {
+    let raw = link.trim();
+    let rest = if let Some(r) = raw.strip_prefix("spotify:track:") {
+        r
+    } else {
+        let marker = "/track/";
+        let idx = raw.find(marker)?;
+        &raw[idx + marker.len()..]
+    };
+    let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    // Все ID треков Spotify состоят из 22 символов base62.
+    (id.len() == 22).then_some(id)
+}
+
+/// Вытаскивает JSON `__NEXT_DATA__` из HTML embed-страницы Spotify.
+fn spotify_embed_entity(html: &str) -> Option<Value> {
+    let key = "__NEXT_DATA__";
+    let idx = html.find(key)?;
+    let gt = html[idx..].find('>')? + idx + 1;
+    let end = html[gt..].find("</script>")? + gt;
+    let data: Value = serde_json::from_str(html[gt..end].trim()).ok()?;
+    data.get("props")?
+        .get("pageProps")?
+        .get("state")?
+        .get("data")?
+        .get("entity")
+        .cloned()
+}
+
+/// Собирает трек из публичной embed-страницы Spotify: название, исполнители,
+/// обложка, длительность и 30-секундное превью. Вход в Spotify и Web API не нужны.
+pub fn parse_spotify_embed_track(html: &str, id: &str) -> Option<Track> {
+    let entity = spotify_embed_entity(html)?;
+    let mut title = field(&entity, "name");
+    if title.is_empty() {
+        title = field(&entity, "title");
+    }
+    if title.is_empty() {
+        return None;
+    }
+    let artists = match entity.get("artists")? {
+        Value::Array(list) => list
+            .iter()
+            .map(|a| field(a, "name"))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        Value::Object(map) => map.get("name").map(sv).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let cover = entity
+        .get("visualIdentity")
+        .and_then(|v| v.get("image"))
+        .and_then(Value::as_array)
+        .and_then(|imgs| {
+            imgs.iter()
+                .filter_map(|img| {
+                    let url = img.get("url").and_then(Value::as_str)?;
+                    let size = img.get("maxWidth").and_then(Value::as_u64).unwrap_or(0);
+                    Some((size, url.to_string()))
+                })
+                .max_by_key(|(size, _)| *size)
+                .map(|(_, url)| url)
+        })
+        .unwrap_or_default();
+    let preview = entity
+        .get("audioPreview")
+        .and_then(|p| p.get("url"))
+        .and_then(Value::as_str)
+        .filter(|u| u.starts_with("https://"))
+        .map(String::from);
+    let duration = entity.get("duration").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0;
+    let year = entity
+        .get("releaseDate")
+        .and_then(|r| r.get("isoString"))
+        .and_then(Value::as_str)
+        .and_then(|s| s.get(..4))
+        .and_then(|s| s.parse::<i64>().ok());
+    Some(Track {
+        id: format!("spotify:{}", id),
+        provider: "spotify".into(),
+        provider_id: id.to_string(),
+        title,
+        artist: if artists.is_empty() { "Spotify".into() } else { artists },
+        cover,
+        duration,
+        playable: Some(preview.is_some()),
+        src: preview,
+        external_url: Some(format!("https://open.spotify.com/track/{}", id)),
+        year,
+        ..Default::default()
+    })
+}
+
+/// Загружает трек по ID через публичную embed-страницу Spotify. Работает без
+/// входа в Spotify, Client ID и Premium; полный трек открывается в Spotify.
+pub fn spotify_embed_track(track_id: &str) -> Result<Track, String> {
+    let raw = track_id.trim();
+    let id = raw.strip_prefix("spotify:").unwrap_or(raw);
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("Spotify: некорректный идентификатор трека.".into());
+    }
+    let url = format!("https://open.spotify.com/embed/track/{}", id);
+    let ag = agent(14);
+    let html = get_text(&ag, &url, &[("Accept-Language", "en")]).map_err(|e| {
+        if e.starts_with("HTTP 404") {
+            "Spotify не нашёл трек по этой ссылке (404).".to_string()
+        } else {
+            "Не удалось получить трек Spotify. Проверьте ссылку и подключение к интернету.".to_string()
+        }
+    })?;
+    parse_spotify_embed_track(&html, id)
+        .ok_or_else(|| "Spotify не отдал данные этого трека. Проверьте ссылку — она должна вести на трек.".to_string())
+}
+
+/// Лениво получает 30-секундное превью трека со страницы embed-плеера Spotify.
+/// `track_id` — идентификатор Spotify (можно с префиксом `spotify:`).
+pub fn spotify_preview_url(track_id: &str) -> Result<String, String> {
+    let raw = track_id.trim();
+    let id = raw.strip_prefix("spotify:").unwrap_or(raw);
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("Spotify: некорректный идентификатор трека.".into());
+    }
+    let url = format!("https://open.spotify.com/embed/track/{}", id);
+    let ag = agent(14);
+    let html = get_text(&ag, &url, &[("Accept-Language", "en")])?;
+    parse_spotify_embed_preview(&html)
+        .ok_or_else(|| "Spotify не отдал превью для этого трека — полный трек можно открыть в Spotify.".to_string())
 }
 
 fn spotify_refresh(agent: &ureq::Agent, cfg: &mut SpotifyCfg) -> Result<(), String> {
@@ -266,13 +475,17 @@ fn spotify_refresh(agent: &ureq::Agent, cfg: &mut SpotifyCfg) -> Result<(), Stri
     if !cfg.access_token.is_empty() && (cfg.expires_at == 0 || now + 60_000 < cfg.expires_at) {
         return Ok(());
     }
+    let client_id = spotify_effective_client_id(&cfg.client_id);
+    if client_id.is_empty() {
+        return Err("Не задан Client ID приложения Spotify. Укажите его в расширенных настройках Spotify.".into());
+    }
     if cfg.refresh_token.is_empty() {
-        return Err("Сессия Spotify истекла — нажмите «Войти через Spotify» ещё раз.".into());
+        return Err("Сессия входа Spotify истекла — нажмите «Войти через Spotify» ещё раз.".into());
     }
     let form = [
         ("grant_type", "refresh_token"),
         ("refresh_token", cfg.refresh_token.as_str()),
-        ("client_id", cfg.client_id.as_str()),
+        ("client_id", client_id.as_str()),
     ];
     let (status, d) = post_form(agent, SPOTIFY_TOKEN, &form)?;
     if status == 200 {
@@ -296,7 +509,7 @@ fn spotify_refresh(agent: &ureq::Agent, cfg: &mut SpotifyCfg) -> Result<(), Stri
 
 fn spotify_get(cfg: &mut SpotifyCfg, path_or_url: &str) -> Result<Value, String> {
     let ag = agent(16);
-    let build = |cfg: &SpotifyCfg| -> String {
+    let build = |_cfg: &SpotifyCfg| -> String {
         if path_or_url.starts_with("https://") {
             path_or_url.to_string()
         } else {
@@ -330,7 +543,8 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
             login: field(&me, "id"),
             id: me.get("id").cloned().unwrap_or(Value::Null),
             avatar: images.first().and_then(|i| i.get("url")).and_then(|u| u.as_str()).unwrap_or("").to_string(),
-            product: field(&me, "product"),
+            // Spotify убрал поле product из ответа /me (2026) — тариф из API больше не узнать.
+            product: String::new(),
         };
         let mut tracks: Vec<Track> = Vec::new();
         let mut playlists: Vec<Playlist> = Vec::new();
@@ -401,7 +615,10 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
                 continue;
             }
             let mut pl_tracks: Vec<Track> = Vec::new();
-            let mut url = format!("/playlists/{}/tracks?limit=100", urlencoding::encode(&pl_id));
+            // С 2026 года содержимое плейлиста читается через /playlists/{id}/items
+            // (старый /tracks отключён), а элемент трека лежит в items[].item
+            // (items[].track оставлен как устаревший fallback).
+            let mut url = format!("/playlists/{}/items?limit=100", urlencoding::encode(&pl_id));
             let mut pages = 0;
             let mut ok_any = true;
             while !url.is_empty() && pages < 10 && pl_tracks.len() < 1000 {
@@ -409,7 +626,7 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
                     Ok(full) => {
                         if let Some(items) = full.get("items").and_then(|x| x.as_array()) {
                             for it in items {
-                                if let Some(t) = it.get("track") {
+                                if let Some(t) = spotify_playlist_entry(it) {
                                     if let Some(m) = map_spotify_track(t) {
                                         add(Some(m.clone()), &mut tracks);
                                         pl_tracks.push(m);
@@ -421,7 +638,11 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
                     }
                     Err(e) => {
                         ok_any = false;
-                        if first_err.is_none() {
+                        // Плейлисты самого Spotify (редакционные) закрыты для Web API
+                        // и отвечают 404/403 — пропускаем их молча, остальные плейлисты
+                        // и лайки продолжают импортироваться.
+                        let skipped_editorial = e.starts_with("HTTP 404") || e.starts_with("HTTP 403");
+                        if !skipped_editorial && first_err.is_none() {
                             first_err = Some(e);
                         }
                         break;
@@ -446,6 +667,7 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
         }
         liked_track_ids.truncate(1000);
         if !liked_track_ids.is_empty() {
+            let liked_count = liked_track_ids.len() as i64;
             playlists.push(Playlist {
                 id: "spotify:pl:liked".into(),
                 provider: "spotify".into(),
@@ -453,7 +675,7 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
                 description: "Треки, сохранённые в Spotify".into(),
                 track_ids: liked_track_ids,
                 external_url: Some("https://open.spotify.com/collection/tracks".into()),
-                count: Some(tracks.len() as i64),
+                count: Some(liked_count),
                 ..Default::default()
             });
         }
@@ -465,14 +687,6 @@ pub fn sync_spotify(cfg: &mut SpotifyCfg) -> Result<Imported, String> {
         Ok(Imported { user: Some(user), tracks, playlists })
     };
     run(cfg)
-}
-
-pub fn spotify_search(cfg: &mut SpotifyCfg, q: &str) -> Result<Vec<Track>, String> {
-    let path = format!("/search?type=track&limit=24&q={}", urlencoding::encode(q));
-    let data = spotify_get(cfg, &path).map_err(|e| spotify_friendly_error(&e))?;
-    Ok(data.get("tracks").and_then(|t| t.get("items")).and_then(|x| x.as_array())
-        .map(|a| a.iter().filter_map(map_spotify_track).collect())
-        .unwrap_or_default())
 }
 
 /// Поиск по нескольким типам каталога. Пагинация ограничена двумя страницами,
@@ -575,7 +789,6 @@ pub fn yandex_catalog_search(cfg: &mut YandexCfg, q: &str) -> Result<CatalogSear
 pub struct YandexWaveSession {
     pub radio_session_id: String,
     pub batch_id: String,
-    pub seeds: Vec<String>,
     pub queue: Vec<String>,
     pub tracks: Vec<Track>,
     pub terminated: bool,
@@ -658,18 +871,6 @@ pub fn rotor_session_new(
     if session_id.is_empty() {
         return Err("Яндекс Rotor не создал сессию «Моей волны».".into());
     }
-    let accepted: Vec<String> = data
-        .get("acceptedSeeds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|seed| format!("{}:{}", field(seed, "type"), field(seed, "tag")))
-        .collect();
-    let accepted = if accepted.is_empty() {
-        seeds.to_vec()
-    } else {
-        accepted
-    };
     let (tracks, queue, ads_only) = rotor_sequence(&data);
     if tracks.is_empty() {
         return Err(if ads_only {
@@ -683,7 +884,6 @@ pub fn rotor_session_new(
     Ok(YandexWaveSession {
         radio_session_id: session_id,
         batch_id: field(&data, "batchId"),
-        seeds: accepted,
         queue,
         tracks,
         terminated: data
@@ -835,10 +1035,13 @@ pub fn vk_mix_selected_options(categories: &[VkMixCategory]) -> VkMixOptions {
     categories
         .iter()
         .filter_map(|category| {
+            if category.id.is_empty() {
+                return None;
+            }
             let selected: Vec<String> = category
                 .options
                 .iter()
-                .filter(|option| option.selected)
+                .filter(|option| option.selected && !option.id.is_empty())
                 .map(|option| option.id.clone())
                 .collect();
             (!selected.is_empty()).then(|| (category.id.clone(), selected))
@@ -852,6 +1055,7 @@ pub fn vk_mix_selected_options(categories: &[VkMixCategory]) -> VkMixOptions {
 /// подставляется выбор VK по умолчанию. Устаревшие опции отбрасываются,
 /// а новые категории получают значения VK.
 pub fn vk_mix_merge_options(categories: &[VkMixCategory], saved: &VkMixOptions) -> VkMixOptions {
+    let defaults_all = vk_mix_selected_options(categories);
     let mut out = VkMixOptions::new();
     for category in categories {
         if category.id.is_empty() {
@@ -870,14 +1074,8 @@ pub fn vk_mix_merge_options(categories: &[VkMixCategory], saved: &VkMixOptions) 
             out.insert(category.id.clone(), kept);
             continue;
         }
-        let defaults: Vec<String> = category
-            .options
-            .iter()
-            .filter(|option| option.selected && !option.id.is_empty())
-            .map(|option| option.id.clone())
-            .collect();
-        if !defaults.is_empty() {
-            out.insert(category.id.clone(), defaults);
+        if let Some(defaults) = defaults_all.get(&category.id) {
+            out.insert(category.id.clone(), defaults.clone());
         }
     }
     out
@@ -994,27 +1192,219 @@ pub fn vk_mix_tracks(
     Ok(tracks)
 }
 
-/// Spotify Recommendations API, seeded by liked/recent tracks known to this profile.
-pub fn spotify_wave(cfg: &mut SpotifyCfg, seed_ids: &[String]) -> Result<Vec<Track>, String> {
-    let seeds = seed_ids.iter().filter_map(|id| id.strip_prefix("spotify:"))
-        .take(5).collect::<Vec<_>>().join(",");
-    if seeds.is_empty() {
-        return Err("Для рекомендаций Spotify сначала сохраните или включите несколько треков Spotify.".into());
+/// Проверяет, что выданный Spotify токен содержит доступы, нужные «Волне Spotify»
+/// (топ-треки и недавние прослушивания). У токенов, выданных до обновления Tishora,
+/// этих доступов нет — помогает подсказать пользователю войти заново.
+pub fn spotify_has_wave_scopes(scope: &str) -> bool {
+    let s = scope.to_lowercase();
+    s.contains("user-top-read") && s.contains("user-read-recently-played")
+}
+
+fn spotify_note_artist(
+    raw_track: &Value,
+    artist_counts: &mut std::collections::HashMap<String, (String, usize)>,
+    artist_ids: &mut std::collections::HashMap<String, String>,
+) {
+    let Some(arts) = raw_track.get("artists").and_then(Value::as_array) else { return };
+    for a in arts {
+        let name = field(a, "name");
+        let key = name.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let entry = artist_counts.entry(key.clone()).or_insert_with(|| (name.trim().to_string(), 0));
+        entry.1 += 1;
+        let id = field(a, "id");
+        if !id.is_empty() {
+            artist_ids.entry(key).or_insert(id);
+        }
     }
-    let path = format!("/recommendations?limit=50&seed_tracks={}", urlencoding::encode(&seeds));
-    let data = spotify_get(cfg, &path).map_err(|e| spotify_friendly_error(&e))?;
-    let tracks: Vec<_> = data.get("tracks").and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(map_spotify_track).collect()).unwrap_or_default();
-    if tracks.is_empty() { return Err("Spotify не вернул рекомендации для выбранных треков.".into()); }
-    Ok(tracks)
+}
+
+/// «Волна Spotify» без Recommendations API (он удалён Spotify в 2026 году).
+/// Сиды — топ-треки за 4 недели и полгода, недавно прослушанные и сохранённые
+/// треки, а также история Tishora. Похожие треки ищутся через `/search` по
+/// любимым исполнителям и жанрам (жанры берутся из `/artists?ids=`), затем
+/// до 24 новых треков смешиваются с 12 знакомыми и перемешиваются.
+pub fn spotify_wave(cfg: &mut SpotifyCfg, seed_ids: &[String]) -> Result<Vec<Track>, String> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut known: Vec<Track> = Vec::new();
+    let mut known_ids: HashSet<String> = HashSet::new();
+    let mut artist_counts: HashMap<String, (String, usize)> = HashMap::new();
+    let mut artist_ids: HashMap<String, String> = HashMap::new();
+    let mut first_err: Option<String> = None;
+
+    // 1. Сиды из аккаунта Spotify.
+    for (path, nested) in [
+        ("/me/top/tracks?limit=20&time_range=short_term", false),
+        ("/me/top/tracks?limit=20&time_range=medium_term", false),
+        ("/me/player/recently-played?limit=30", true),
+        ("/me/tracks?limit=30", true),
+    ] {
+        match spotify_get(cfg, path) {
+            Ok(d) => {
+                if let Some(items) = d.get("items").and_then(Value::as_array) {
+                    for raw in items {
+                        let t = if nested { raw.get("track").unwrap_or(&Value::Null) } else { raw };
+                        if let Some(m) = map_spotify_track(t) {
+                            if m.playable != Some(false) && known_ids.insert(m.id.clone()) {
+                                spotify_note_artist(t, &mut artist_counts, &mut artist_ids);
+                                known.push(m);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    // Треки из истории Tishora тоже дают исполнителей для поиска похожих.
+    let ids: Vec<String> = seed_ids
+        .iter()
+        .filter_map(|id| id.strip_prefix("spotify:"))
+        .filter(|id| !id.is_empty())
+        .take(10)
+        .map(String::from)
+        .collect();
+    if !ids.is_empty() {
+        let path = format!("/tracks?ids={}", urlencoding::encode(&ids.join(",")));
+        if let Ok(d) = spotify_get(cfg, &path) {
+            if let Some(items) = d.get("tracks").and_then(Value::as_array) {
+                for t in items {
+                    if let Some(m) = map_spotify_track(t) {
+                        if m.playable != Some(false) && known_ids.insert(m.id.clone()) {
+                            spotify_note_artist(t, &mut artist_counts, &mut artist_ids);
+                            known.push(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if known.is_empty() && first_err.is_some() {
+        return Err(spotify_friendly_error(first_err.as_deref().unwrap_or("")));
+    }
+
+    // Топ исполнителей по частоте в сидах.
+    let mut top_artists: Vec<(String, usize, String)> = artist_counts
+        .into_iter()
+        .map(|(k, (name, count))| (name, count, artist_ids.remove(&k).unwrap_or_default()))
+        .collect();
+    top_artists.sort_by(|a, b| {
+        b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+
+    // 2. Жанры любимых исполнителей через /artists?ids=.
+    let mut genres: Vec<String> = Vec::new();
+    let art_ids: Vec<&str> = top_artists
+        .iter()
+        .filter(|(_, _, id)| !id.is_empty())
+        .take(8)
+        .map(|(_, _, id)| id.as_str())
+        .collect();
+    if !art_ids.is_empty() {
+        let path = format!("/artists?ids={}", art_ids.join(","));
+        if let Ok(d) = spotify_get(cfg, &path) {
+            let mut counts: HashMap<String, usize> = HashMap::new();
+            if let Some(arts) = d.get("artists").and_then(Value::as_array) {
+                for a in arts {
+                    if let Some(gs) = a.get("genres").and_then(Value::as_array) {
+                        for g in gs {
+                            if let Some(name) = g.as_str() {
+                                let n = name.trim().to_lowercase();
+                                if !n.is_empty() {
+                                    *counts.entry(n).or_insert(0) += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut gv: Vec<(String, usize)> = counts.into_iter().collect();
+            gv.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            genres = gv.into_iter().map(|(g, _)| g).take(3).collect();
+        }
+    }
+
+    // 3. Похожие треки через /search (limit в Spotify не больше 10).
+    let mut fresh: Vec<Track> = Vec::new();
+    let mut fresh_ids: HashSet<String> = known_ids.clone();
+    let mut queries: Vec<String> = Vec::new();
+    for (name, _, _) in top_artists.iter().take(3) {
+        let clean = name.replace('"', " ").trim().to_string();
+        if !clean.is_empty() {
+            queries.push(format!("artist:\"{}\"", clean));
+        }
+    }
+    for g in genres.iter().take(2) {
+        let clean = g.replace('"', " ").trim().to_string();
+        if !clean.is_empty() {
+            queries.push(format!("genre:\"{}\"", clean));
+        }
+    }
+    let mut search_ok = 0usize;
+    let mut search_err: Option<String> = None;
+    for q in &queries {
+        let path = format!("/search?type=track&limit=10&q={}", urlencoding::encode(q));
+        match spotify_get(cfg, &path) {
+            Ok(d) => {
+                search_ok += 1;
+                if let Some(items) = d.get("tracks").and_then(|t| t.get("items")).and_then(Value::as_array) {
+                    for raw in items {
+                        if let Some(t) = map_spotify_track(raw) {
+                            if t.playable != Some(false) && fresh_ids.insert(t.id.clone()) {
+                                fresh.push(t);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if search_err.is_none() {
+                    search_err = Some(e);
+                }
+            }
+        }
+    }
+    if fresh.is_empty() && known.is_empty() {
+        let detail = search_err
+            .or(first_err)
+            .unwrap_or_else(|| "Spotify не вернул треки для волны.".into());
+        return Err(spotify_friendly_error(&detail));
+    }
+    let _ = search_ok;
+
+    // 4. Смешиваем новинки со знакомыми треками и перемешиваем.
+    use rand::seq::SliceRandom;
+    let mut rng = rand::thread_rng();
+    fresh.shuffle(&mut rng);
+    let mut familiar = known;
+    familiar.shuffle(&mut rng);
+    let mut out: Vec<Track> = fresh.into_iter().take(24).collect();
+    out.extend(familiar.into_iter().take(12));
+    out.shuffle(&mut rng);
+    if out.is_empty() {
+        return Err("Spotify не вернул треки для волны. Послушайте несколько треков в Spotify и попробуйте снова.".into());
+    }
+    Ok(out)
 }
 
 /// Вход Spotify (Authorization Code + PKCE): поднимает loopback-сервер, открывает браузер,
 /// ждёт код на `/__tishora/spotify/callback` и меняет его на токены.
 pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> Result<SpotifyCfg, String> {
     use rand::RngCore;
-    if client_id.trim().is_empty() {
-        return Err("Укажите Client ID приложения Spotify из Developer Dashboard.".into());
+    // Пустой Client ID допустим, если сборка несёт встроенный Client ID Tishora.
+    // В настройках сохраняем именно пользовательский Client ID (или пусто),
+    // чтобы встроенный ID можно было обновлять новыми сборками.
+    let user_client_id = client_id.trim().to_string();
+    let client_id = spotify_effective_client_id(&user_client_id);
+    if client_id.is_empty() {
+        return Err("Укажите Client ID приложения Spotify в расширенных настройках Spotify — или используйте сборку Tishora со встроенным Client ID.".into());
     }
     let mut verifier_bytes = [0u8; 48];
     rand::thread_rng().fill_bytes(&mut verifier_bytes);
@@ -1040,7 +1430,7 @@ pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> R
     let server = server.ok_or_else(|| "Не удалось открыть локальный порт для входа Spotify.".to_string())?;
     let auth_url = format!(
         "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&state={}&scope={}",
-        urlencoding::encode(client_id.trim()),
+        urlencoding::encode(&client_id),
         urlencoding::encode(&redirect),
         urlencoding::encode(&challenge),
         urlencoding::encode(&state),
@@ -1105,6 +1495,9 @@ pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> R
         Some(Err(e)) if e == "access_denied" || e == "cancelled" => {
             return Err("Вход через Spotify отменён — можно попробовать снова.".into());
         }
+        Some(Err(e)) if e == "invalid_client" => {
+            return Err("Spotify не принял Client ID приложения. Проверьте Client ID в расширенных настройках Spotify.".into());
+        }
         Some(Err(e)) => return Err(format!("Spotify не завершил вход: {}", e)),
         None => return Err("Вход через Spotify не завершён.".into()),
     };
@@ -1113,7 +1506,7 @@ pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> R
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
         ("redirect_uri", redirect.as_str()),
-        ("client_id", client_id.trim()),
+        ("client_id", client_id.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
     let (status, d) = post_form(&ag, SPOTIFY_TOKEN, &form).map_err(|e| spotify_friendly_error(&e))?;
@@ -1125,7 +1518,7 @@ pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> R
         return Err(spotify_friendly_error(&format!("HTTP {}: {}", status, raw)));
     }
     Ok(SpotifyCfg {
-        client_id: client_id.trim().to_string(),
+        client_id: user_client_id,
         access_token: field(&d, "access_token"),
         refresh_token: field(&d, "refresh_token"),
         expires_at: now_ms() + d.get("expires_in").and_then(|x| x.as_u64()).unwrap_or(3600) * 1000,
@@ -1359,15 +1752,6 @@ pub fn sync_yandex(cfg: &mut YandexCfg) -> Result<Imported, String> {
         }
     }
     Ok(Imported { user: Some(user), tracks, playlists })
-}
-
-pub fn yandex_search(cfg: &mut YandexCfg, q: &str) -> Result<Vec<Track>, String> {
-    let ag = agent(20);
-    let path = format!("/search?text={}&type=all&page=0&nocorrect=false", urlencoding::encode(q));
-    let data = yandex_get(&ag, cfg, &path).map_err(|e| yandex_friendly_error(&e))?;
-    let raw = data.get("result").and_then(|r| r.get("tracks")).cloned().unwrap_or(Value::Null);
-    let list = raw.get("results").cloned().unwrap_or(raw);
-    Ok(list.as_array().map(|a| a.iter().filter_map(map_yandex_track).collect()).unwrap_or_default())
 }
 
 /// Прямая ссылка на MP3: download-info → подписанный JSON → get-mp3. Возвращает (url, preview).
@@ -1681,6 +2065,32 @@ mod vk_token_tests {
     }
 
     #[test]
+    fn vk_mix_merge_skips_empty_category_and_option_ids() {
+        let categories: Vec<VkMixCategory> = serde_json::from_value(serde_json::json!([
+            {
+                "id": "",
+                "title": "Без id",
+                "options": [{"id": "x", "title": "X", "selected": true}]
+            },
+            {
+                "id": "vibes",
+                "title": "Настроение",
+                "options": [
+                    {"id": "", "title": "Пусто", "selected": true},
+                    {"id": "calm", "title": "Спокойно", "selected": true}
+                ]
+            }
+        ]))
+        .unwrap();
+        let selected = vk_mix_selected_options(&categories);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected.get("vibes").unwrap(), &vec!["calm".to_string()]);
+        let merged = vk_mix_merge_options(&categories, &VkMixOptions::new());
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged.get("vibes").unwrap(), &vec!["calm".to_string()]);
+    }
+
+    #[test]
     fn vk_mix_payload_omits_empty_categories_and_sorts_keys() {
         let mut options = VkMixOptions::new();
         options.insert("vibes".into(), vec!["calm".into(), "dreamy".into()]);
@@ -1940,7 +2350,7 @@ pub fn sync_vk(cfg: &VkCfg) -> Result<Imported, String> {
     let mut playlists_map: std::collections::HashMap<String, Playlist> = std::collections::HashMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut add_playlist = |raw: &Value, map: &mut std::collections::HashMap<String, Playlist>, order: &mut Vec<String>| {
+    let add_playlist = |raw: &Value, map: &mut std::collections::HashMap<String, Playlist>, order: &mut Vec<String>| {
         if let Some(pl) = map_vk_playlist(raw) {
             if !map.contains_key(&pl.id) {
                 order.push(pl.id.clone());
@@ -2183,7 +2593,6 @@ pub fn resolve_vk_stream(cfg: &VkCfg, track: &Track) -> Result<String, String> {
 #[derive(Clone, Debug)]
 pub struct UpdateInfo {
     pub version: String,
-    pub tag: String,
     pub notes: String,
     pub page_url: String,
     pub url: String,
@@ -2260,7 +2669,6 @@ pub fn check_update(current: &str) -> Result<Option<UpdateInfo>, String> {
     let sha256 = digest.strip_prefix("sha256:").unwrap_or("").to_string();
     Ok(Some(UpdateInfo {
         version: tag.trim_start_matches(['v', 'V']).to_string(),
-        tag,
         notes: field(&data, "body"),
         page_url: {
             let u = field(&data, "html_url");
@@ -2322,5 +2730,192 @@ fn looks_like_exe(path: &Path) -> bool {
     match fs::read(path) {
         Ok(b) => b.len() > 1024 && b.starts_with(b"MZ"),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod spotify_tests {
+    use super::{
+        map_spotify_track, parse_spotify_embed_preview, parse_spotify_embed_track,
+        spotify_effective_client_id, spotify_friendly_error, spotify_playlist_entry,
+        spotify_track_id_from_link,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn embed_preview_is_extracted_from_page_json() {
+        let html = r#"<script>window.__DATA__ = {"entity":{"audioPreview":{"url":"https://p.scdn.co/mp3-preview/abc123?cid=1"}}};</script>"#;
+        assert_eq!(
+            parse_spotify_embed_preview(html).as_deref(),
+            Some("https://p.scdn.co/mp3-preview/abc123?cid=1")
+        );
+        let escaped = r#"{"audioPreview":{"url":"https:\/\/p.scdn.co\/mp3-preview\/x\u0026y=1"}}"#;
+        assert_eq!(
+            parse_spotify_embed_preview(escaped).as_deref(),
+            Some("https://p.scdn.co/mp3-preview/x&y=1")
+        );
+    }
+
+    #[test]
+    fn embed_without_preview_returns_none() {
+        assert_eq!(parse_spotify_embed_preview(r#"{"audioPreview":null,"name":"x"}"#), None);
+        assert_eq!(
+            parse_spotify_embed_preview(r#"{"audioPreview":null,"other":{"url":"https://p.scdn.co/x"}}"#),
+            None
+        );
+        assert_eq!(parse_spotify_embed_preview("<html></html>"), None);
+    }
+
+    #[test]
+    fn track_without_preview_url_is_still_playable_via_lazy_preview() {
+        let raw = json!({
+            "id": "4cOdK2wGLETKBW3PvgPWqT",
+            "name": "Never Gonna Give You Up",
+            "duration_ms": 213573,
+            "is_local": false,
+            "artists": [{"name": "Rick Astley", "id": "0gxyHStUsqpMadRV0Di1Qt"}],
+            "album": {"name": "Whenever You Need Somebody", "images": [{"url": "https://i.scdn.co/image/abc"}], "release_date": "1987-11-12"},
+            "external_urls": {"spotify": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"}
+        });
+        let t = map_spotify_track(&raw).expect("track");
+        assert_eq!(t.id, "spotify:4cOdK2wGLETKBW3PvgPWqT");
+        assert_eq!(t.provider_id, "4cOdK2wGLETKBW3PvgPWqT");
+        assert_eq!(t.title, "Never Gonna Give You Up");
+        assert_eq!(t.artist, "Rick Astley");
+        assert_eq!(t.album, "Whenever You Need Somebody");
+        assert!(t.src.is_none());
+        assert_eq!(t.playable, Some(true));
+        assert_eq!(t.external_url.as_deref(), Some("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"));
+        assert_eq!(t.year, Some(1987));
+    }
+
+    #[test]
+    fn old_preview_url_is_used_when_present_and_unavailable_is_marked() {
+        let with_preview = json!({
+            "id": "abc", "name": "Song", "preview_url": "https://p.scdn.co/mp3-preview/xyz",
+            "artists": [{"name": "A"}], "album": {"name": "B"}
+        });
+        let t = map_spotify_track(&with_preview).unwrap();
+        assert_eq!(t.src.as_deref(), Some("https://p.scdn.co/mp3-preview/xyz"));
+        assert_eq!(t.playable, Some(true));
+
+        let unavailable = json!({
+            "id": "def", "name": "Song", "is_playable": false,
+            "artists": [{"name": "A"}], "album": {"name": "B"}
+        });
+        let t = map_spotify_track(&unavailable).unwrap();
+        assert_eq!(t.playable, Some(false));
+        assert_eq!(t.external_url.as_deref(), Some("https://open.spotify.com/track/def"));
+    }
+
+    #[test]
+    fn episodes_and_local_files_are_skipped() {
+        assert!(map_spotify_track(&json!({"id": "e1", "type": "episode", "name": "Ep"})).is_none());
+        assert!(map_spotify_track(&json!({"id": "l1", "is_local": true, "name": "Local"})).is_none());
+        assert!(map_spotify_track(&json!(null)).is_none());
+    }
+
+    #[test]
+    fn playlist_entry_prefers_new_item_and_falls_back_to_track() {
+        let new_format = json!({"item": {"id": "new", "name": "New"}, "track": {"id": "old"}});
+        assert_eq!(spotify_playlist_entry(&new_format).unwrap()["id"], "new");
+        let legacy = json!({"item": null, "track": {"id": "old"}});
+        assert_eq!(spotify_playlist_entry(&legacy).unwrap()["id"], "old");
+        let removed = json!({"item": null, "track": null});
+        assert!(spotify_playlist_entry(&removed).is_none());
+    }
+
+    #[test]
+    fn friendly_error_explains_expired_session() {
+        let msg = spotify_friendly_error("invalid_grant: Refresh token revoked");
+        assert!(msg.contains("ещё раз"));
+        assert!(msg.contains("6 месяцев"));
+    }
+
+    #[test]
+    fn effective_client_id_prefers_user_value() {
+        assert_eq!(spotify_effective_client_id("  my-id  "), "my-id");
+        let builtin = super::SPOTIFY_DEFAULT_CLIENT_ID.trim();
+        assert_eq!(spotify_effective_client_id(""), builtin);
+    }
+
+    #[test]
+    fn track_id_is_parsed_from_spotify_links_and_uris() {
+        let id = "4cOdK2wGLETKBW3PvgPWqT";
+        assert_eq!(spotify_track_id_from_link(&format!("https://open.spotify.com/track/{}", id)).as_deref(), Some(id));
+        assert_eq!(
+            spotify_track_id_from_link(&format!("https://open.spotify.com/intl-ru/track/{}?si=abc123", id)).as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            spotify_track_id_from_link(&format!("  https://open.spotify.com/embed/track/{}  ", id)).as_deref(),
+            Some(id)
+        );
+        assert_eq!(spotify_track_id_from_link(&format!("spotify:track:{}", id)).as_deref(), Some(id));
+        assert_eq!(spotify_track_id_from_link("https://open.spotify.com/album/4cOdK2wGLETKBW3PvgPWqT"), None);
+        assert_eq!(spotify_track_id_from_link("https://open.spotify.com/track/short"), None);
+        assert_eq!(spotify_track_id_from_link("просто текст"), None);
+    }
+
+    #[test]
+    fn embed_page_builds_track_without_login_or_web_api() {
+        let entity = json!({
+            "type": "track",
+            "name": "Never Gonna Give You Up",
+            "title": "Never Gonna Give You Up",
+            "artists": {"name": "Rick Astley"},
+            "releaseDate": {"isoString": "1987-11-12T00:00:00Z"},
+            "duration": 213560,
+            "audioPreview": {"url": "https://p.scdn.co/mp3-preview/40a7"},
+            "visualIdentity": {"image": [
+                {"url": "https://image-cdn-ak.spotifycdn.com/image/small", "maxWidth": 64},
+                {"url": "https://image-cdn-ak.spotifycdn.com/image/big", "maxWidth": 640},
+                {"url": "https://image-cdn-ak.spotifycdn.com/image/mid", "maxWidth": 300}
+            ]}
+        });
+        let next = json!({"props": {"pageProps": {"state": {"data": {"entity": entity}}}}});
+        let html = format!(
+            r#"<html><body><script id="__NEXT_DATA__" type="application/json">{}</script></body></html>"#,
+            next
+        );
+        let t = parse_spotify_embed_track(&html, "4cOdK2wGLETKBW3PvgPWqT").expect("track");
+        assert_eq!(t.id, "spotify:4cOdK2wGLETKBW3PvgPWqT");
+        assert_eq!(t.provider, "spotify");
+        assert_eq!(t.title, "Never Gonna Give You Up");
+        assert_eq!(t.artist, "Rick Astley");
+        assert_eq!(t.cover, "https://image-cdn-ak.spotifycdn.com/image/big");
+        assert!((t.duration - 213.56).abs() < 0.01);
+        assert_eq!(t.year, Some(1987));
+        assert_eq!(t.src.as_deref(), Some("https://p.scdn.co/mp3-preview/40a7"));
+        assert_eq!(t.external_url.as_deref(), Some("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"));
+        assert_eq!(t.playable, Some(true));
+    }
+
+    #[test]
+    fn embed_track_handles_artist_list_and_missing_preview() {
+        let entity = json!({
+            "name": "Song",
+            "artists": [{"name": "A"}, {"name": "B"}],
+            "duration": 100000,
+            "audioPreview": null
+        });
+        let next = json!({"props": {"pageProps": {"state": {"data": {"entity": entity}}}}});
+        let html = format!(r#"<script id="__NEXT_DATA__">{}</script>"#, next);
+        let t = parse_spotify_embed_track(&html, "abc").expect("track");
+        assert_eq!(t.artist, "A, B");
+        assert!(t.src.is_none());
+        assert_eq!(t.playable, Some(false));
+        assert!(parse_spotify_embed_track("<html></html>", "abc").is_none());
+        assert!(parse_spotify_embed_track(r#"<script id="__NEXT_DATA__">not json</script>"#, "abc").is_none());
+    }
+
+    #[test]
+    #[ignore = "требует доступ к open.spotify.com"]
+    fn live_embed_track_fetches_public_preview_without_login() {
+        let t = super::spotify_embed_track("4cOdK2wGLETKBW3PvgPWqT").expect("embed track");
+        assert_eq!(t.title, "Never Gonna Give You Up");
+        assert_eq!(t.artist, "Rick Astley");
+        assert!(t.src.as_deref().is_some_and(|u| u.starts_with("https://p.scdn.co/")));
+        assert_eq!(t.external_url.as_deref(), Some("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"));
     }
 }

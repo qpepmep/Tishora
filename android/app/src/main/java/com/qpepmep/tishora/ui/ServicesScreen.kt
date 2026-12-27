@@ -44,6 +44,7 @@ import com.qpepmep.tishora.AppViewModel
 import com.qpepmep.tishora.ProviderActionUi
 import com.qpepmep.tishora.data.ProviderMeta
 import com.qpepmep.tishora.data.Store
+import com.qpepmep.tishora.net.SpotifyApi
 import com.qpepmep.tishora.data.lib
 import com.qpepmep.tishora.data.connectedIds
 
@@ -61,10 +62,10 @@ private val HOW_TO: Map<String, List<String>> = mapOf(
         "Если страница входа не загрузилась, скопируйте ссылку после входа или токен и вставьте в поле «Уже есть токен или ссылка?».",
     ),
     "spotify" to listOf(
-        "Создайте приложение в Spotify Developer Dashboard (Create app). Для Web API нужна подписка Spotify Premium у владельца приложения, остальные аккаунты добавляются в User Management (до 5 человек).",
-        "Добавьте Redirect URI: http://127.0.0.1:47317/__tishora/spotify/callback. Если порт 47317 занят, Tishora возьмёт следующий свободный из диапазона 47317–47356 — добавьте и его.",
-        "Скопируйте Client ID приложения, вставьте его в окно входа и нажмите «Войти через Spotify» — браузер откроет страницу согласия.",
-        "После возврата на localhost вход завершится автоматически, даже если просто вернуться в Tishora. Играют 30-секундные превью; полные треки открываются в приложении Spotify.",
+        "Нажмите «Войти через Spotify» — откроется страница согласия Spotify. Если в сборке встроен Client ID Tishora, ничего настраивать не нужно.",
+        "Для своего приложения: создайте его в Spotify Developer Dashboard (Create app) и добавьте Redirect URI http://127.0.0.1:47317/__tishora/spotify/callback (если порт занят, Tishora возьмёт следующий из 47317–47356). Затем вставьте Client ID в расширенных настройках окна входа.",
+        "Spotify разрешает Web API только владельцу приложения с подпиской Spotify Premium и аккаунтам из User Management (до 5 человек в тарифе Personal). Для всех пользователей Client ID выдаётся только приложениям Business-тарифа.",
+        "После входа синхронизируются лайки, плейлисты, поиск и отдельная «Волна Spotify» (топ-треки, недавние прослушивания, любимые исполнители и жанры). Играют 30-секундные превью; полные треки открываются в Spotify.",
     ),
 )
 
@@ -293,10 +294,19 @@ private fun ProviderCard(
             if (info.id == "spotify") {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Воспроизводятся только 30-секундные превью из preview_url; полные треки открываются в Spotify.",
+                    "Играют 30-секундные превью (Tishora достаёт их при воспроизведении); полные треки открываются в Spotify. Доступны поиск и «Волна Spotify».",
                     color = palette.text3,
                     style = MaterialTheme.typography.labelSmall,
                 )
+                val tokenScope = store.providers.spotify.scope
+                if (tokenScope.isNotBlank() && !SpotifyApi.hasWaveScopes(tokenScope)) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Для «Волны Spotify» нужен повторный вход: нажмите «Отключить», затем «Войти через Spotify» и разрешите доступ к топ-трекам и недавним прослушиваниям.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
             Spacer(Modifier.height(11.dp))
         }

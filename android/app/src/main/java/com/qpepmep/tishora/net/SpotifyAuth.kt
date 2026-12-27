@@ -57,7 +57,14 @@ object SpotifyAuth {
      * готовую конфигурацию с токенами. Отмена корутины закрывает локальный сервер.
      */
     suspend fun login(clientId: String, openBrowser: (String) -> Unit): SpotifyCfg {
-        if (clientId.trim().isEmpty()) throw ApiException("Укажите Client ID приложения Spotify из Developer Dashboard.")
+        // Пустой ввод допустим, если сборка несёт встроенный Client ID Tishora.
+        // В настройках сохраняем пользовательский Client ID (или пусто), чтобы
+        // встроенный ID можно было обновлять новыми сборками.
+        val savedClientId = clientId.trim()
+        val effectiveClientId = SpotifyApi.effectiveClientId(savedClientId)
+        if (effectiveClientId.isEmpty()) {
+            throw ApiException("Укажите Client ID приложения Spotify — или используйте сборку Tishora со встроенным Client ID.")
+        }
         val pkce = createPkce()
         var server: ServerSocket? = null
         var port = 0
@@ -75,7 +82,7 @@ object SpotifyAuth {
         }
         val socket = server ?: throw ApiException("Не удалось открыть локальный порт для входа Spotify.")
         val redirect = "http://127.0.0.1:$port$CALLBACK_PATH"
-        val authUrl = buildAuthUrl(clientId, redirect, pkce)
+        val authUrl = buildAuthUrl(effectiveClientId, redirect, pkce)
         try {
             withContext(Dispatchers.Main) { openBrowser(authUrl) }
             val started = System.currentTimeMillis()
@@ -132,12 +139,15 @@ object SpotifyAuth {
                 if (err == "access_denied" || err == "cancelled") {
                     throw ApiException("Вход через Spotify отменён — можно попробовать снова.")
                 }
+                if (err == "invalid_client") {
+                    throw ApiException("Spotify не принял Client ID приложения. Проверьте Client ID в настройках Spotify.")
+                }
                 throw ApiException("Spotify не завершил вход: $err")
             }
             val authCode = code ?: throw ApiException("Вход через Spotify не завершён.")
             if (gotState.isNotEmpty() && gotState != pkce.state) throw ApiException("Spotify не завершил вход: state_mismatch")
             return withContext(Dispatchers.IO) {
-                SpotifyApi.exchangeCode(clientId.trim(), authCode, redirect, pkce.verifier)
+                SpotifyApi.exchangeCode(effectiveClientId, authCode, redirect, pkce.verifier, savedClientId)
             }
         } finally {
             try {

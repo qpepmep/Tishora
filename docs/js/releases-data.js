@@ -1,11 +1,49 @@
 /* Автоматически сгенерированная копия releases.json для работы сайта без сети. */
 window.TISHORA_RELEASES = {
   "schema": 1,
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "repo": "https://github.com/qpepmep/Tishora",
-  "latest": "0.2.1",
-  "latestTag": "v0.2.1",
+  "latest": "0.2.2",
+  "latestTag": "v0.2.2",
   "releases": [
+    {
+      "version": "0.2.2",
+      "label": "0.2.2",
+      "tag": "v0.2.2",
+      "name": "Tishora 0.2.2 — Spotify: волна, плеер по ссылке и чистый интерфейс",
+      "date": "2026-12-28",
+      "dateLabel": "28 декабря 2026",
+      "prerelease": false,
+      "summary": "В Tishora появилась отдельная «Волна Spotify», Spotify можно слушать по ссылке без входа и Premium, а подключение Spotify стало понятнее. В интерфейсе — обложки в результатах поиска, живой статус Discord RPC и значок «Моей волны» без синей плитки. Android-версия остаётся на 0.2.0; APK 0.2.0 приложен к выпуску.",
+      "highlights": [
+        "«Волна Spotify»: новый источник рядом с «Моей волной» Яндекса и ВК Миксом — топ-треки за 4 недели и полгода, недавно прослушанное, сохранённые треки, любимые исполнители и жанры через /artists?ids= и поиск по ним. Работает без удалённого Spotify Recommendations API; очередь догружается по мере воспроизведения.",
+        "Spotify по ссылке — без входа, Client ID и Premium: в карточке Spotify (Настройки → Сервисы → Spotify) вставьте ссылку на трек open.spotify.com/track/… или spotify:track:… и нажмите «Слушать превью». Tishora читает публичную embed-страницу, сохраняет трек (до 30) и сразу играет 30-секундное превью; полный трек открывается в Spotify (достаточно бесплатного аккаунта). Сохранённые ссылки видны на Главной и в «Библиотеке», участвуют в истории и offline-волне.",
+        "Вход через Spotify: Client ID можно встроить в сборку переменной TISHORA_SPOTIFY_CLIENT_ID (Windows и Android) — тогда вход выполняется в один клик, а поля Client ID и Redirect URI прячутся в «Расширенные настройки». Без встроенного ID карточка показывает пошаговую инструкцию «Как подключить Spotify», кнопку «Скопировать» для Redirect URI и поля для своего Client ID.",
+        "Spotify и API 2026 года: плейлисты через /playlists/{id}/items (items[].item), редакционные плейлисты Spotify (403/404) пропускаются, поиск страницами по 10 треков, product больше не запрашивается. preview_url из Web API больше не приходит — 30-секундное превью достаётся лениво при воспроизведении со страницы open.spotify.com/embed/track/{id} и запоминается; если превью нет, плеер пропускает пару треков и предлагает открыть трек в Spotify.",
+        "Понятные ошибки и сессия: обновлённые права user-top-read и user-read-recently-played, подсказки про invalid_grant (refresh-токен живёт 6 месяцев), invalid_client, 429, 403 (Premium владельца / User Management до 5 пользователей в тарифе Personal) и необходимость Business-тарифа для всех пользователей; в карточке Spotify — «Войти заново», если токен выдан без прав для волны.",
+        "Интерфейс: у исполнителей, альбомов и плейлистов в результатах поиска теперь показываются обложки; в Настройках → Оформление под переключателем Discord RPC виден живой статус подключения; значок «Моей волны» — только полоски эквалайзера, без синей плитки.",
+        "Стабильность: сборка Rust проходит без предупреждений (было 73), неиспользуемый код удалён; поведение приложения сохранено.",
+        "Android: исходники получили «Волну Spotify», ленивые превью, поиск и вход со встроенным Client ID; версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску."
+      ],
+      "assets": [
+        {
+          "name": "Tishora.exe",
+          "platform": "windows",
+          "size": 9626624,
+          "sha256": "6f32fa84cc11e8640de8b7cf372ffda82fba40a0cf608e43b430c818537bb48d",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+        },
+        {
+          "name": "Tishora-android.apk",
+          "platform": "android",
+          "size": 26775217,
+          "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+        }
+      ],
+      "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.2",
+      "latest": true
+    },
     {
       "version": "0.2.1",
       "label": "0.2.1",
@@ -30,18 +68,18 @@ window.TISHORA_RELEASES = {
           "platform": "windows",
           "size": 9413632,
           "sha256": "9af46164414fe32ae8942577ac1bdb4bdcb7ca00183010c69a2732acc5fab2b3",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.1/Tishora.exe"
         },
         {
           "name": "Tishora-android.apk",
           "platform": "android",
           "size": 26775217,
           "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.1/Tishora-android.apk"
         }
       ],
       "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.1",
-      "latest": true
+      "latest": false
     },
     {
       "version": "0.2.0",

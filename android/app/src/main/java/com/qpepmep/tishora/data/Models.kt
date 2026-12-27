@@ -284,7 +284,9 @@ fun Store.playlistTracks(pl: Playlist): List<Track> {
 fun Store.findPlaylist(id: String): Playlist? = allPlaylists().firstOrNull { it.id == id }
 
 fun Track.isPlayable(): Boolean = when (provider) {
-    "spotify" -> !src.isNullOrBlank()
+    // Spotify больше не отдаёт preview_url в Web API: 30-секундное превью
+    // достаётся лениво при воспроизведении, если трек не помечен недоступным.
+    "spotify" -> playable != false
     "local" -> !path.isNullOrBlank()
     "yandex", "vk" -> true
     else -> !src.isNullOrBlank()

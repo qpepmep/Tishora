@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const APP_NAME: &str = "Tishora";
-pub const APP_VERSION: &str = "0.2.1";
+pub const APP_VERSION: &str = "0.2.2";
 pub const UPDATE_API_URL: &str = "https://api.github.com/repos/qpepmep/Tishora/releases/latest";
 pub const UPDATE_RELEASES_URL: &str = "https://github.com/qpepmep/Tishora/releases";
 pub const SITE_URL: &str = "https://qpepmep.github.io/Tishora/";
@@ -310,6 +310,10 @@ pub struct Store {
     pub state: AppState,
     pub providers: Providers,
     pub local: Vec<Track>,
+    /// Треки Spotify, добавленные по ссылке: 30-секундные превью играют без
+    /// входа в Spotify, Client ID и Premium, полный трек открывается в Spotify.
+    #[serde(default)]
+    pub spotify_links: Vec<Track>,
     pub migration_done: bool,
     #[serde(default)]
     pub yandex_device_id: String,
@@ -409,6 +413,7 @@ impl Store {
         for t in self.providers.yandex_lib.tracks.iter()
             .chain(self.providers.vk_lib.tracks.iter())
             .chain(self.providers.spotify_lib.tracks.iter())
+            .chain(self.spotify_links.iter())
             .chain(self.local.iter())
         {
             if !t.id.is_empty() && seen.insert(t.id.clone()) {
@@ -419,7 +424,8 @@ impl Store {
     }
 
     pub fn find_track(&self, id: &str) -> Option<Track> {
-        for t in self.providers.yandex_lib.tracks.iter()
+        for t in self.spotify_links.iter()
+            .chain(self.providers.yandex_lib.tracks.iter())
             .chain(self.providers.vk_lib.tracks.iter())
             .chain(self.providers.spotify_lib.tracks.iter())
             .chain(self.local.iter())
@@ -451,15 +457,6 @@ impl Store {
 
     pub fn liked_tracks(&self) -> Vec<Track> {
         self.state.liked.iter().filter_map(|id| self.find_track(id)).collect()
-    }
-
-    pub fn provider_tracks_from(&self, provider: &str) -> Vec<Track> {
-        match provider {
-            "yandex" => self.providers.yandex_lib.tracks.clone(),
-            "vk" => self.providers.vk_lib.tracks.clone(),
-            "spotify" => self.providers.spotify_lib.tracks.clone(),
-            _ => Vec::new(),
-        }
     }
 
     pub fn lib_mut(&mut self, provider: &str) -> &mut ProviderLib {
@@ -827,3 +824,30 @@ pub fn cleanup_old_exe() {
 
 #[allow(dead_code)]
 pub fn _unused(_p: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+
+    #[test]
+    fn old_config_without_spotify_links_still_loads() {
+        let st: Store = serde_json::from_str(r#"{"version":3,"providers":{"spotify":{}}}"#).unwrap();
+        assert!(st.spotify_links.is_empty());
+    }
+
+    #[test]
+    fn spotify_links_are_found_by_id() {
+        let mut st = Store::default();
+        st.spotify_links.push(serde_json::from_value(serde_json::json!({
+            "id": "spotify:abc",
+            "provider": "spotify",
+            "providerId": "abc",
+            "title": "Song",
+            "artist": "Artist",
+            "externalUrl": "https://open.spotify.com/track/abc"
+        })).unwrap());
+        let t = st.find_track("spotify:abc").expect("link track");
+        assert_eq!(t.title, "Song");
+        assert!(st.all_tracks().iter().any(|x| x.id == "spotify:abc"));
+    }
+}

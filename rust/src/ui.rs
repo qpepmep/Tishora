@@ -32,11 +32,12 @@ fn prov_name(id: &str) -> &'static str {
     }
 }
 
-fn prov_desc(id: &str) -> &'static str {
+fn prov_desc(id: &str) -> String {
     match id {
-        "yandex" => "Вход через Яндекс ID по коду. Треки играют по подписке Яндекс Плюс, без неё доступен предпросмотр.",
-        "vk" => "Войдите через VK в браузере и вставьте ссылку после входа или токен. Каталог VK Музыки поддерживается современными токенами.",
-        _ => "Личное приложение Spotify: укажите Client ID из Developer Dashboard и войдите в браузере. Играют 30-секундные превью.",
+        "yandex" => "Вход через Яндекс ID по коду. Треки играют по подписке Яндекс Плюс, без неё доступен предпросмотр.".to_string(),
+        "vk" => "Войдите через VK в браузере и вставьте ссылку после входа или токен. Каталог VK Музыки поддерживается современными токенами.".to_string(),
+        _ if api::spotify_has_builtin_client() => "Вход через Spotify в один клик: библиотека, плейлисты, поиск, 30-секундные превью и отдельная «Волна Spotify». Полные треки открываются в Spotify.".to_string(),
+        _ => "Личное приложение Spotify: укажите Client ID из Developer Dashboard и войдите в браузере. Доступны библиотека, плейлисты, поиск, 30-секундные превью и «Волна Spotify».".to_string(),
     }
 }
 
@@ -55,8 +56,23 @@ pub struct Rel {
     pub changes: &'static [&'static str],
 }
 
-/// История версий в новом порядке: текущая 0.2.1, прежние выпуски — 0.2.0, 0.1.x и 0.0.x с припиской «бета».
+/// История версий в новом порядке: текущая 0.2.2, прежние выпуски — 0.2.1, 0.2.0, 0.1.x и 0.0.x с припиской «бета».
 pub const CHANGELOG: &[Rel] = &[
+    Rel {
+        version: "0.2.2",
+        date: "28 декабря 2026",
+        title: "Spotify: волна, плеер по ссылке и чистый интерфейс",
+        summary: "В Tishora появилась отдельная «Волна Spotify», Spotify можно слушать по ссылке без входа и Premium, а подключение Spotify стало понятнее. В интерфейсе — обложки в поиске, живой статус Discord RPC и значок «Моей волны» без синей плитки.",
+        changes: &[
+            "«Волна Spotify»: новый источник рядом с «Моей волной» Яндекса и ВК Миксом — топ-треки за 4 недели и полгода, недавно прослушанное, сохранённые треки, любимые исполнители и жанры, поиск по ним и догрузка по мере прослушивания.",
+            "Spotify по ссылке — без входа, Client ID и Premium: вставьте ссылку на трек (open.spotify.com/track/… или spotify:track:…) в Настройках → Сервисы → Spotify и нажмите «Слушать превью». Tishora сохранит трек (до 30) и сыграет 30-секундное превью; полный трек открывается в Spotify.",
+            "Вход через Spotify: сборку можно собрать со встроенным Client ID (переменная TISHORA_SPOTIFY_CLIENT_ID) для входа в один клик; без него показывается пошаговая инструкция, кнопка «Скопировать» для Redirect URI и поля в «Расширенных настройках».",
+            "Spotify и API 2026 года: плейлисты через /playlists/{id}/items, поиск страницами по 10 треков, превью без preview_url достаётся лениво со страницы embed при воспроизведении и запоминается; ошибки 403/429/invalid_client/invalid_grant объясняются простыми словами.",
+            "Интерфейс: обложки исполнителей, альбомов и плейлистов в поиске; живой статус Discord RPC в Настройках → Оформление; значок «Моей волны» — только полоски эквалайзера без синего квадрата.",
+            "Стабильность: сборка Rust проходит без предупреждений (было 73), неиспользуемый код удалён; поведение приложения сохранено.",
+            "Android: исходники получили «Волну Spotify», ленивые превью и вход со встроенным Client ID; версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску.",
+        ],
+    },
     Rel {
         version: "0.2.1",
         date: "27 декабря 2026",
@@ -241,7 +257,7 @@ pub fn viewport_builder() -> egui::ViewportBuilder {
         .with_min_inner_size([980.0, 640.0])
         .with_decorations(false)
         .with_transparent(true);
-    if let Ok(img) = image::load_from_memory(include_bytes!("../../icon.png")) {
+    if let Ok(img) = image::load_from_memory(LOGO_APP) {
         let img = img.to_rgba8();
         let (w, h) = img.dimensions();
         vb = vb.with_icon(egui::IconData { rgba: img.into_raw(), width: w, height: h });
@@ -361,8 +377,20 @@ enum SyncCfg {
 
 enum Msg {
     Synced { provider: &'static str, result: Result<api::Imported, String>, cfg: Option<SyncCfg> },
-    Search(String, &'static str, Result<api::CatalogSearch, String>),
-    WaveLoaded(&'static str, Result<Vec<Track>, String>),
+    Search {
+        query: String,
+        provider: &'static str,
+        result: Result<api::CatalogSearch, String>,
+        /// Обновлённый токен Spotify (refresh мог выпустить новый access/refresh).
+        cfg: Option<SyncCfg>,
+    },
+    /// Ответ «Волны Spotify» вместе с обновлённым SpotifyCfg (токены могли обновиться).
+    SpotifyWave {
+        result: Result<Vec<Track>, String>,
+        cfg: SpotifyCfg,
+        /// true — догрузка в конец уже собранной волны.
+        append: bool,
+    },
     VkMixStarted {
         result: Result<(Vec<api::VkMixCategory>, api::VkMixOptions, Vec<Track>), String>,
         cfg: VkCfg,
@@ -383,6 +411,8 @@ enum Msg {
     YandexCode { user_code: String, url: String },
     YandexDone(Result<YandexCfg, String>),
     SpotifyDone(Result<SpotifyCfg, String>),
+    /// Трек, загруженный по ссылке Spotify (превью без входа и Premium).
+    SpotifyLink(Result<Track, String>),
     UpdateChecked(Result<Option<api::UpdateInfo>, String>),
     UpdateDownloaded(Result<PathBuf, String>),
 }
@@ -462,8 +492,17 @@ pub struct TishoraApp {
     yandex_stop: Arc<AtomicBool>,
     spotify_stop: Arc<AtomicBool>,
     spotify_logging: bool,
+    /// Показаны ли расширенные настройки Spotify (свой Client ID и Redirect URI).
+    spotify_advanced_open: bool,
+    /// Последняя догрузка «Волны Spotify» не дала новых треков — не дёргаем Spotify повторно.
+    spotify_wave_exhausted: bool,
+    /// Сколько подряд треков Spotify остались без превью — после нескольких пропусков останавливаемся.
+    spotify_preview_fail_streak: u8,
     vk_input: String,
     spotify_input: String,
+    /// Ссылка на трек Spotify для превью без входа и Premium.
+    spotify_link_input: String,
+    spotify_link_loading: bool,
     syncing: HashSet<&'static str>,
     last_sync_msg: HashMap<&'static str, String>,
     update: UpdateUi,
@@ -881,9 +920,9 @@ fn transport_button(
             let r = radius * (1.0 + 0.035 * hov) * press * (1.0 + 0.06 * bounce);
             if loading {
                 p.circle_filled(center, r, alpha(pal.accent, 0.14));
-                p.circle_stroke(center, r, Stroke::new(1.5, alpha(pal.accent, 0.25)));
+                p.circle_stroke(center, r, Stroke::new(1.5_f32, alpha(pal.accent, 0.25)));
                 let start = time * 4.6;
-                stroke_arc(p, center, r + 4.5, start, 1.9, Stroke::new(2.8, pal.accent));
+                stroke_arc(p, center, r + 4.5, start, 1.9, Stroke::new(2.8_f32, pal.accent));
                 icon(p, center, r * 0.78, IC_PAUSE, pal.accent);
             } else {
                 // Плавное перетекание Play ↔ Pause.
@@ -901,10 +940,10 @@ fn transport_button(
                 // Тонкая дуга прогресса вокруг кнопки во время воспроизведения.
                 if playing && !loading {
                     let ring_r = radius + 6.0;
-                    stroke_arc(p, center, ring_r, 0.0, std::f32::consts::TAU - 0.001, Stroke::new(2.0, alpha(pal.text, 0.10)));
+                    stroke_arc(p, center, ring_r, 0.0, std::f32::consts::TAU - 0.001, Stroke::new(2.0_f32, alpha(pal.text, 0.10)));
                     if progress > 0.002 {
                         let start = -std::f32::consts::FRAC_PI_2;
-                        stroke_arc(p, center, ring_r, start, std::f32::consts::TAU * progress.clamp(0.0, 1.0), Stroke::new(2.2, pal.accent));
+                        stroke_arc(p, center, ring_r, start, std::f32::consts::TAU * progress.clamp(0.0, 1.0), Stroke::new(2.2_f32, pal.accent));
                     }
                 }
                 let base_pause = radius * 0.80 * (1.0 + 0.13 * morph);
@@ -924,7 +963,7 @@ fn transport_button(
             let r = radius * (1.0 + 0.06 * hov) * press * (1.0 + 0.08 * bounce);
             if hov > 0.01 {
                 p.circle_filled(center, r, alpha(pal.surface2, 0.92 * hov));
-                p.circle_stroke(center, r, Stroke::new(1.0, alpha(pal.border_strong, 0.9 * hov)));
+                p.circle_stroke(center, r, Stroke::new(1.0_f32, alpha(pal.border_strong, 0.9 * hov)));
             }
             let col = mix(pal.text2, pal.text, hov);
             let dir = if kind == TKind::Prev { -1.0 } else { 1.0 };
@@ -976,7 +1015,7 @@ fn glass_card<R>(
         .fill(fill)
         .corner_radius(CornerRadius::same(radius))
         .inner_margin(Margin::same(margin))
-        .stroke(Stroke::new(1.0, pal.border))
+        .stroke(Stroke::new(1.0_f32, pal.border))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -1029,6 +1068,11 @@ impl TishoraApp {
         audio.send(AudioCmd::SetVolume(volume));
         let queue = store.state.queue_ids.clone();
         let spotify_input = store.providers.spotify.client_id.clone();
+        // Если в сборке есть встроенный Client ID, «расширенные настройки» скрыты,
+        // но сохранённый со старой версии свой Client ID сразу показываем — чтобы
+        // его можно было очистить и перейти на встроенный ID Tishora.
+        let spotify_advanced_open =
+            !api::spotify_has_builtin_client() || !spotify_input.trim().is_empty();
         let theme_target = palette_key(&store.state);
         TishoraApp {
             store,
@@ -1069,8 +1113,13 @@ impl TishoraApp {
             yandex_stop: Arc::new(AtomicBool::new(false)),
             spotify_stop: Arc::new(AtomicBool::new(false)),
             spotify_logging: false,
+            spotify_advanced_open,
+            spotify_wave_exhausted: false,
+            spotify_preview_fail_streak: 0,
             vk_input: String::new(),
             spotify_input,
+            spotify_link_input: String::new(),
+            spotify_link_loading: false,
             syncing: HashSet::new(),
             last_sync_msg: HashMap::new(),
             update: UpdateUi::default(),
@@ -1224,15 +1273,17 @@ impl TishoraApp {
             self.toast(format!("Сначала подключите {}.", prov_name(provider)));
             return;
         }
-        if provider == "spotify" && self.store.providers.spotify.client_id.trim().is_empty() {
-            self.toast("Spotify: укажите Client ID приложения.");
+        if provider == "spotify"
+            && api::spotify_effective_client_id(&self.store.providers.spotify.client_id).is_empty()
+        {
+            self.toast("Spotify: укажите Client ID приложения в расширенных настройках Spotify.");
             return;
         }
         self.syncing.insert(provider);
         self.last_sync_msg.remove(provider);
         let tx = self.tx.clone();
         let mut ycfg = self.store.providers.yandex.clone();
-        let mut vcfg = self.store.providers.vk.clone();
+        let vcfg = self.store.providers.vk.clone();
         let mut scfg = self.store.providers.spotify.clone();
         thread::spawn(move || {
             let (result, cfg) = match provider {
@@ -1303,14 +1354,6 @@ impl TishoraApp {
             });
             return;
         }
-        let mut seeds: Vec<String> = self.store.state.history.iter()
-            .filter_map(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string))
-            .filter(|id| id.starts_with("spotify:"))
-            .take(5).collect();
-        if seeds.is_empty() {
-            seeds = self.store.providers.spotify_lib.tracks.iter()
-                .take(5).map(|t| t.id.clone()).collect();
-        }
         if provider == "yandex" {
             self.rotor_loading = true;
             let wave_seeds = wave::rotor_seeds(
@@ -1325,13 +1368,57 @@ impl TishoraApp {
             });
             return;
         }
+        if provider == "spotify" {
+            self.spotify_wave_exhausted = false;
+            let seeds = self.spotify_wave_seeds();
+            thread::spawn(move || {
+                let result = api::spotify_wave(&mut scfg, &seeds);
+                let _ = tx.send(Msg::SpotifyWave { result, cfg: scfg, append: false });
+            });
+            return;
+        }
         thread::spawn(move || {
             let result = match provider {
                 "yandex" => unreachable!("Yandex uses Rotor sessions above"),
                 "vk" => unreachable!("VK Mix uses its streaming endpoint above"),
-                _ => api::spotify_wave(&mut scfg, &seeds),
+                _ => api::spotify_wave(&mut scfg, &[]),
             };
-            let _ = tx.send(Msg::WaveLoaded(provider, result));
+            let _ = tx.send(Msg::SpotifyWave { result, cfg: scfg, append: false });
+        });
+    }
+
+    /// Сиды для «Волны Spotify»: недавние треки Spotify из истории Tishora
+    /// и, если истории мало, треки из сохранённой библиотеки Spotify.
+    fn spotify_wave_seeds(&self) -> Vec<String> {
+        let mut seeds: Vec<String> = self.store.state.history.iter()
+            .filter_map(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string))
+            .filter(|id| id.starts_with("spotify:"))
+            .take(10).collect();
+        if seeds.len() < 5 {
+            for t in self.store.providers.spotify_lib.tracks.iter().take(5) {
+                if !seeds.contains(&t.id) {
+                    seeds.push(t.id.clone());
+                }
+            }
+        }
+        seeds
+    }
+
+    /// Догрузка следующей порции «Волны Spotify» в конец текущей очереди.
+    fn fetch_more_spotify(&mut self) {
+        if self.wave_loading.contains("spotify")
+            || self.spotify_wave_exhausted
+            || !self.has_service("spotify")
+        {
+            return;
+        }
+        self.wave_loading.insert("spotify");
+        let tx = self.tx.clone();
+        let mut scfg = self.store.providers.spotify.clone();
+        let seeds = self.spotify_wave_seeds();
+        thread::spawn(move || {
+            let result = api::spotify_wave(&mut scfg, &seeds);
+            let _ = tx.send(Msg::SpotifyWave { result, cfg: scfg, append: true });
         });
     }
 
@@ -1380,6 +1467,7 @@ impl TishoraApp {
         match self.active_wave_provider() {
             "yandex" => self.fetch_more_rotor(),
             "vk" => self.fetch_more_vk_mix(),
+            "spotify" => self.fetch_more_spotify(),
             _ => {}
         }
     }
@@ -1428,6 +1516,9 @@ impl TishoraApp {
                     self.vk_mix_seen.clear();
                     self.vk_mix_batch_loading = false;
                     self.vk_mix_exhausted = false;
+                }
+                if provider == "spotify" {
+                    self.spotify_wave_exhausted = false;
                 }
                 self.wave = None;
                 self.wave_key.clear();
@@ -1529,7 +1620,8 @@ impl TishoraApp {
                     "vk" => api::vk_catalog_search(&vcfg, &q),
                     _ => api::spotify_catalog_search(&mut scfg, &q),
                 };
-                let _ = tx.send(Msg::Search(query, p, res));
+                let cfg = if p == "spotify" { Some(SyncCfg::Spotify(scfg)) } else { None };
+                let _ = tx.send(Msg::Search { query, provider: p, result: res, cfg });
             });
             let _ = cache_key;
         }
@@ -1588,8 +1680,8 @@ impl TishoraApp {
 
     fn start_spotify_login(&mut self) {
         let client_id = self.store.providers.spotify.client_id.trim().to_string();
-        if client_id.is_empty() {
-            self.toast("Spotify: укажите Client ID приложения из Developer Dashboard.");
+        if api::spotify_effective_client_id(&client_id).is_empty() {
+            self.toast("Spotify: укажите Client ID приложения — шаги, как его получить, показаны в карточке Spotify.");
             return;
         }
         self.store.providers.spotify.client_id = client_id.clone();
@@ -1603,6 +1695,24 @@ impl TishoraApp {
         thread::spawn(move || {
             let res = api::spotify_login(&client_id, &stop);
             let _ = tx.send(Msg::SpotifyDone(res));
+        });
+    }
+
+    /// Загружает трек по ссылке Spotify через публичную embed-страницу: вход,
+    /// Client ID и Premium не нужны, играет 30-секундное превью.
+    fn start_spotify_link(&mut self) {
+        if self.spotify_link_loading {
+            return;
+        }
+        let Some(id) = api::spotify_track_id_from_link(&self.spotify_link_input) else {
+            self.toast("Вставьте ссылку на трек Spotify: https://open.spotify.com/track/…");
+            return;
+        };
+        self.spotify_link_loading = true;
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let res = api::spotify_embed_track(&id);
+            let _ = tx.send(Msg::SpotifyLink(res));
         });
     }
 
@@ -1678,7 +1788,20 @@ impl TishoraApp {
                     }
                 }
             }
-            Msg::Search(query, p, res) => {
+            Msg::Search { query, provider: p, result: res, cfg } => {
+                // Во время поиска Spotify мог обновить access/refresh-токен — сохраняем его,
+                // даже если результаты уже неактуальны.
+                if let Some(SyncCfg::Spotify(c)) = cfg {
+                    let changed = self.store.providers.spotify.access_token != c.access_token
+                        || self.store.providers.spotify.refresh_token != c.refresh_token
+                        || self.store.providers.spotify.expires_at != c.expires_at
+                        || self.store.providers.spotify.scope != c.scope
+                        || self.store.providers.spotify.client_id != c.client_id;
+                    self.store.providers.spotify = c;
+                    if changed {
+                        self.store.save();
+                    }
+                }
                 if query != self.last_query {
                     return;
                 }
@@ -1702,22 +1825,66 @@ impl TishoraApp {
                     Err(e) => self.search.errors.push((p, e)),
                 }
             }
-            Msg::WaveLoaded(provider, result) => {
-                self.wave_loading.remove(provider);
+            Msg::SpotifyWave { result, cfg, append } => {
+                self.wave_loading.remove("spotify");
+                // Сохраняем обновлённый SpotifyCfg: refresh-токен и access-токен
+                // могли поменяться во время запроса волны.
+                let changed = self.store.providers.spotify.access_token != cfg.access_token
+                    || self.store.providers.spotify.refresh_token != cfg.refresh_token
+                    || self.store.providers.spotify.expires_at != cfg.expires_at
+                    || self.store.providers.spotify.scope != cfg.scope
+                    || self.store.providers.spotify.client_id != cfg.client_id;
+                self.store.providers.spotify = cfg;
+                if changed {
+                    self.store.save();
+                }
                 match result {
                     Ok(tracks) => {
-                        self.wave_errors.remove(provider);
-                        for track in &tracks {
-                            self.catalog_tracks.insert(track.id.clone(), track.clone());
+                        if append {
+                            let mut added = Vec::new();
+                            let existing: HashSet<String> = self
+                                .remote_wave
+                                .get("spotify")
+                                .map(|v| v.iter().map(|t| t.id.clone()).collect())
+                                .unwrap_or_default();
+                            let mut seen = existing;
+                            for track in tracks {
+                                if seen.insert(track.id.clone()) {
+                                    self.catalog_tracks.insert(track.id.clone(), track.clone());
+                                    added.push(track);
+                                }
+                            }
+                            if added.is_empty() {
+                                // Spotify уже не даёт новых треков — больше не дёргаем его в этой волне.
+                                self.spotify_wave_exhausted = true;
+                            } else {
+                                self.remote_wave.entry("spotify").or_default().extend(added);
+                                self.wave_errors.remove("spotify");
+                                self.wave = None;
+                                self.wave_key.clear();
+                            }
+                        } else if tracks.is_empty() {
+                            self.wave_errors.insert(
+                                "spotify",
+                                "Spotify не вернул треки для волны. Послушайте и сохраните несколько треков в Spotify и нажмите «Другая волна».".into(),
+                            );
+                        } else {
+                            self.wave_errors.remove("spotify");
+                            self.spotify_wave_exhausted = false;
+                            for track in &tracks {
+                                self.catalog_tracks.insert(track.id.clone(), track.clone());
+                            }
+                            self.remote_wave.insert("spotify", tracks);
+                            self.wave = None;
+                            self.wave_key.clear();
                         }
-                        self.remote_wave.insert(provider, tracks);
-                        self.wave = None;
-                        self.wave_key.clear();
                     }
                     Err(err) => {
-                        // Keep local wave available when an API does not expose
-                        // recommendations or temporarily rate-limits the account.
-                        self.wave_errors.insert(provider, err);
+                        if !append {
+                            // Локальная волна остаётся запасным вариантом, если Spotify
+                            // временно ограничил запросы или не отдал рекомендации.
+                            self.wave_errors.insert("spotify", err);
+                        }
                     }
                 }
             }
@@ -1932,6 +2099,11 @@ impl TishoraApp {
                 self.pending_play = None;
                 match res {
                     Ok(Resolved::Url { cache_key, url, preview }) => {
+                        self.spotify_preview_fail_streak = 0;
+                        // Запоминаем найденное превью Spotify, чтобы не запрашивать его снова.
+                        if preview && cache_key.starts_with("spotify:") {
+                            self.cache_spotify_preview(&id, &url);
+                        }
                         let Some(track) = self.find_track(&id) else { return };
                         if self.rotor_seen.contains(&id) {
                             self.rotor_feedback("trackStarted", Some(track.provider_id.clone()), None);
@@ -1970,7 +2142,30 @@ impl TishoraApp {
                     Err(e) => {
                         self.current_id = None;
                         self.audio.send(AudioCmd::Stop);
-                        self.toast(e);
+                        let track = self.find_track(&id);
+                        let is_spotify = track.as_ref().map(|t| t.provider == "spotify").unwrap_or(false);
+                        if !is_spotify {
+                            self.toast(e);
+                            return;
+                        }
+                        // У трека Spotify нет превью: пропускаем пару треков подряд,
+                        // а если превью нет у всей подборки — открываем трек в Spotify.
+                        self.spotify_preview_fail_streak = self.spotify_preview_fail_streak.saturating_add(1);
+                        let len = self.queue.len();
+                        let cur = self.queue_index.min(len.saturating_sub(1));
+                        let has_next = len > 1
+                            && (cur + 1 < len || self.store.state.repeat == "all");
+                        if self.spotify_preview_fail_streak <= 3 && has_next {
+                            self.next_track(true);
+                        } else {
+                            self.spotify_preview_fail_streak = 0;
+                            if let Some(url) = track.and_then(|t| t.external_url) {
+                                let _ = webbrowser::open(&url);
+                                self.toast(format!("{} Открыли трек в Spotify.", e));
+                            } else {
+                                self.toast(e);
+                            }
+                        }
                     }
                 }
             }
@@ -2042,6 +2237,25 @@ impl TishoraApp {
                         self.start_sync("spotify");
                     }
                     Err(e) => self.set_sync_error("spotify", &e),
+                }
+            }
+            Msg::SpotifyLink(res) => {
+                self.spotify_link_loading = false;
+                match res {
+                    Ok(track) => {
+                        self.spotify_link_input.clear();
+                        let has_preview = track.src.as_deref().is_some_and(|u| !u.is_empty());
+                        self.store.spotify_links.retain(|t| t.id != track.id);
+                        self.store.spotify_links.insert(0, track.clone());
+                        self.store.spotify_links.truncate(30);
+                        self.store.save();
+                        if has_preview {
+                            self.play_context(&[track], 0);
+                        } else {
+                            self.toast("У этого трека нет 30-секундного превью Spotify — полный трек можно открыть в Spotify.");
+                        }
+                    }
+                    Err(e) => self.toast(e),
                 }
             }
             Msg::UpdateChecked(res) => {
@@ -2195,18 +2409,36 @@ impl TishoraApp {
         self.start_play_id(id);
     }
 
+    /// Сохраняет найденное превью Spotify в памяти: в каталоге поиска,
+    /// в библиотеке Spotify и в текущей удалённой волне.
+    fn cache_spotify_preview(&mut self, id: &str, url: &str) {
+        let apply = |t: &mut Track| {
+            if t.id == id {
+                t.src = Some(url.to_string());
+                t.playable = Some(true);
+            }
+        };
+        if let Some(t) = self.catalog_tracks.get_mut(id) {
+            apply(t);
+        }
+        for t in self.store.providers.spotify_lib.tracks.iter_mut() {
+            apply(t);
+        }
+        for t in self.store.spotify_links.iter_mut() {
+            apply(t);
+        }
+        if let Some(list) = self.remote_wave.get_mut("spotify") {
+            for t in list.iter_mut() {
+                apply(t);
+            }
+        }
+    }
+
     fn start_play_id(&mut self, id: String) {
         let Some(track) = self.find_track(&id) else {
             self.toast("Трек больше недоступен. Повторите поиск или синхронизируйте сервис.");
             return;
         };
-        if track.provider == "spotify" && track.src.as_deref().unwrap_or("").is_empty() {
-            if let Some(url) = track.external_url.clone() {
-                let _ = webbrowser::open(&url);
-            }
-            self.toast("Spotify: полный трек доступен в приложении Spotify — открыли его в браузере.");
-            return;
-        }
         self.audio.send(AudioCmd::Stop);
         self.current_id = Some(id.clone());
         self.pending_play = Some(id.clone());
@@ -2235,14 +2467,22 @@ impl TishoraApp {
                     }),
                     Err(e) => Err(e),
                 },
-                "spotify" => match track.src.clone() {
-                    Some(u) if !u.is_empty() => Ok(Resolved::Url {
-                        cache_key: format!("spotify:{}", track.provider_id),
-                        url: u,
-                        preview: true,
-                    }),
-                    _ => Err("Spotify: полный трек доступен в приложении Spotify.".into()),
-                },
+                "spotify" => {
+                    // preview_url Spotify больше не отдаёт в Web API: если ссылки
+                    // ещё нет, лениво достаём 30-секундное превью из embed-плеера.
+                    let url = match track.src.clone().filter(|u| !u.is_empty()) {
+                        Some(u) => Ok(u),
+                        None => api::spotify_preview_url(&track.provider_id),
+                    };
+                    match url {
+                        Ok(u) => Ok(Resolved::Url {
+                            cache_key: format!("spotify:{}", track.provider_id),
+                            url: u,
+                            preview: true,
+                        }),
+                        Err(e) => Err(e),
+                    }
+                }
                 _ => Err("Неизвестный сервис трека.".into()),
             };
             let _ = tx.send(Msg::PlayReady(id, res));
@@ -2424,7 +2664,6 @@ const IC_PALETTE: &str = "\u{E790}";
 const IC_CHEV_R: &str = "\u{E76C}";
 const IC_CHEV_L: &str = "\u{E76B}";
 const IC_CHEV_D: &str = "\u{E70D}";
-const IC_CHEV_U: &str = "\u{E70E}";
 const IC_PLUG: &str = "\u{E83E}";
 const IC_CHECK: &str = "\u{E73E}";
 const IC_PLAY: &str = "\u{E768}";
@@ -2435,23 +2674,17 @@ const IC_SHUFFLE: &str = "\u{E8B1}";
 const IC_REPEAT: &str = "\u{E8EE}";
 const IC_VOLUME: &str = "\u{E767}";
 const IC_MUTE: &str = "\u{E74F}";
-const IC_MIC: &str = "\u{E720}";
 const IC_QUEUE: &str = "\u{E8FD}";
 const IC_SETTINGS: &str = "\u{E713}";
 const IC_FULLSCREEN: &str = "\u{E740}";
 const IC_DOWNLOAD: &str = "\u{E896}";
 const IC_CLOSE: &str = "\u{E711}";
-const IC_UPLOAD: &str = "\u{E898}";
-const IC_CLOCK: &str = "\u{E823}";
 const IC_EXTERNAL: &str = "\u{E8A7}";
 const IC_TRASH: &str = "\u{E74D}";
 const IC_INFO: &str = "\u{E946}";
-const IC_CLOUD: &str = "\u{E753}";
-const IC_EDIT: &str = "\u{E70F}";
 const IC_SYNC: &str = "\u{E895}";
 const IC_NOTE: &str = "\u{E8D6}";
 const IC_ALBUM: &str = "\u{E958}";
-const IC_LIST: &str = "\u{EA37}";
 
 fn fam(name: &'static str) -> FontFamily {
     FontFamily::Name(name.into())
@@ -2602,7 +2835,7 @@ fn rrect(p: &egui::Painter, r: Rect, rad: u8, fill: Color32, stroke: Color32) {
             p.rect_filled(r, CornerRadius::same(rad), fill);
         }
     } else {
-        p.rect(r, CornerRadius::same(rad), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+        p.rect(r, CornerRadius::same(rad), fill, Stroke::new(1.0_f32, stroke), StrokeKind::Inside);
     }
 }
 
@@ -2690,8 +2923,6 @@ enum BK {
     Glass,
     Ghost,
     Soft,
-    Danger,
-    Yellow,
     VkBlue,
     SpotifyGreen,
 }
@@ -2735,8 +2966,6 @@ fn paint_btn(
                 Color32::TRANSPARENT,
             ),
             BK::Soft => (mix_h(pal.surface2, mix(pal.surface2, pal.text, 0.06)), pal.text, Color32::TRANSPARENT),
-            BK::Danger => (mix_h(hex(0xb95760), hex(0xc4666e)), Color32::WHITE, Color32::TRANSPARENT),
-            BK::Yellow => (mix_h(hex(0xe8cd5a), hex(0xeed46a)), hex(0x1a1402), Color32::TRANSPARENT),
             BK::VkBlue => (mix_h(hex(0x5b8def), hex(0x4a7ee3)), Color32::WHITE, Color32::TRANSPARENT),
             BK::SpotifyGreen => (mix_h(hex(0x1f9d55), hex(0x1b8a4b)), Color32::WHITE, Color32::TRANSPARENT),
         }
@@ -2748,7 +2977,7 @@ fn paint_btn(
             p.rect_filled(rect, corner, fill);
         }
         if stroke != Color32::TRANSPARENT {
-            p.rect(rect, corner, Color32::TRANSPARENT, Stroke::new(1.0, stroke), StrokeKind::Inside);
+            p.rect(rect, corner, Color32::TRANSPARENT, Stroke::new(1.0_f32, stroke), StrokeKind::Inside);
         }
     }
     let font = f_sb(fs);
@@ -2852,7 +3081,7 @@ fn chip(p: &egui::Painter, pal: &Palette, r: Rect, label: &str, font: FontId, se
             r,
             cr,
             Color32::TRANSPARENT,
-            Stroke::new(1.0, mix(pal.border, pal.accent, 0.55)),
+            Stroke::new(1.0_f32, mix(pal.border, pal.accent, 0.55)),
             StrokeKind::Inside,
         );
         p.text(r.center(), Align2::CENTER_CENTER, label, font, pal.text);
@@ -2873,7 +3102,7 @@ fn chip_accent(p: &egui::Painter, pal: &Palette, r: Rect, label: &str, font: Fon
             r,
             cr,
             Color32::TRANSPARENT,
-            Stroke::new(1.0, mix(pal.border, accent, 0.55)),
+            Stroke::new(1.0_f32, mix(pal.border, accent, 0.55)),
             StrokeKind::Inside,
         );
         p.text(r.center(), Align2::CENTER_CENTER, label, font, pal.text);
@@ -2900,7 +3129,7 @@ fn toggle_switch(ui: &mut Ui, id: Id, pal: &Palette, on: &mut bool) -> bool {
         rect,
         CornerRadius::same(11),
         track_fill,
-        Stroke::new(1.0, track_stroke),
+        Stroke::new(1.0_f32, track_stroke),
         StrokeKind::Inside,
     );
     let cx = rect.left() + 11.0 + (rect.width() - 22.0) * k;
@@ -2948,7 +3177,7 @@ fn input_field(ui: &mut Ui, pal: &Palette, text: &mut String, hint: &str, width:
     Frame::new()
         .fill(mix(pal.surface2, pal.bg, 0.25))
         .corner_radius(CornerRadius::same(8))
-        .stroke(Stroke::new(1.0, pal.border))
+        .stroke(Stroke::new(1.0_f32, pal.border))
         .shadow(glass_shadow(pal))
         .inner_margin(Margin::symmetric(10, 2))
         .show(ui, |ui| {
@@ -3204,7 +3433,7 @@ impl TishoraApp {
         let mut v = if pal.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = pal.bg;
         v.window_fill = mix(pal.surface2, pal.bg, 0.25);
-        v.window_stroke = Stroke::new(1.0, pal.border);
+        v.window_stroke = Stroke::new(1.0_f32, pal.border);
         v.window_corner_radius = CornerRadius::same(16);
         if pal.bg.a() < 255 {
             v.window_shadow = egui::Shadow {
@@ -3218,24 +3447,24 @@ impl TishoraApp {
         v.override_text_color = Some(pal.text);
         v.hyperlink_color = pal.accent2;
         v.widgets.noninteractive.bg_fill = pal.surface;
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, pal.text);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
         v.widgets.inactive.bg_fill = pal.surface2;
         v.widgets.inactive.weak_bg_fill = pal.surface2;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border_strong);
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text2);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text2);
         v.widgets.hovered.bg_fill = pal.surface3;
         v.widgets.hovered.weak_bg_fill = pal.surface3;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.border_strong);
-        v.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.text);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, pal.text);
         v.widgets.active.bg_fill = pal.accent;
         v.widgets.active.weak_bg_fill = pal.accent;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, pal.accent);
+        v.widgets.active.bg_stroke = Stroke::new(1.0_f32, pal.accent);
         // На залитой акцентом кнопке (в т.ч. выбранной вкладке) текст должен
         // контрастировать с акцентом, а не совпадать с ним по яркости.
-        v.widgets.active.fg_stroke = Stroke::new(1.0, pal.on_accent);
+        v.widgets.active.fg_stroke = Stroke::new(1.0_f32, pal.on_accent);
         v.selection.bg_fill = alpha(pal.accent, 0.22);
-        v.selection.stroke = Stroke::new(1.0, pal.accent);
+        v.selection.stroke = Stroke::new(1.0_f32, pal.accent);
         style.visuals = v;
         style.spacing.item_spacing = vec2(8.0, 8.0);
         style.spacing.button_padding = vec2(12.0, 7.0);
@@ -3265,7 +3494,7 @@ impl TishoraApp {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let p = ui.painter().clone();
-                p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, alpha(pal.text, 0.016)));
+                p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, alpha(pal.text, 0.016)));
                 let lr = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 12.0), vec2(24.0, 24.0));
                 draw_logo(&p, &self.logo_mark, lr, pal.text);
                 p.text(pos2(rect.left() + 38.0, rect.center().y), Align2::LEFT_CENTER, "Tishora", f_sb(13.5), pal.text);
@@ -3312,20 +3541,20 @@ impl TishoraApp {
                     let c = r.center();
                     match *kind {
                         "min" => {
-                            p.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], Stroke::new(1.3, col));
+                            p.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], Stroke::new(1.3_f32, col));
                         }
                         "max" => {
                             p.rect(
                                 Rect::from_center_size(c, vec2(9.0, 9.0)),
                                 CornerRadius::same(1),
                                 Color32::TRANSPARENT,
-                                Stroke::new(1.3, col),
+                                Stroke::new(1.3_f32, col),
                                 StrokeKind::Inside,
                             );
                         }
                         _ => {
-                            p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], Stroke::new(1.3, col));
-                            p.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], Stroke::new(1.3, col));
+                            p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], Stroke::new(1.3_f32, col));
+                            p.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], Stroke::new(1.3_f32, col));
                         }
                     }
                     if rr.clicked() {
@@ -3382,7 +3611,7 @@ impl TishoraApp {
                 // Тонкая вертикальная линия вместо стеклянных кромок и бликов.
                 p.line_segment(
                     [pos2(rect.right() - 0.5, rect.top()), pos2(rect.right() - 0.5, rect.bottom())],
-                    Stroke::new(1.0, alpha(pal.text, 0.016)),
+                    Stroke::new(1.0_f32, alpha(pal.text, 0.016)),
                 );
                 let left = rect.left() + 12.0;
                 let right = rect.right() - 12.0;
@@ -3570,7 +3799,7 @@ impl TishoraApp {
         // Плоская шапка: без капсул, бликов и рамок — только тонкая линия снизу.
         p.line_segment(
             [pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)],
-            Stroke::new(1.0, alpha(pal.text, 0.016)),
+            Stroke::new(1.0_f32, alpha(pal.text, 0.016)),
         );
         let left = bar.left() + 18.0;
         let right = bar.right() - 18.0;
@@ -3634,7 +3863,7 @@ impl TishoraApp {
             kbd_r,
             CornerRadius::same(5),
             Color32::TRANSPARENT,
-            Stroke::new(1.0, alpha(pal.text, 0.045)),
+            Stroke::new(1.0_f32, alpha(pal.text, 0.045)),
             StrokeKind::Inside,
         );
         p.text(kbd_r.center(), Align2::CENTER_CENTER, "Ctrl K", kbd_font, text3(&pal));
@@ -3689,7 +3918,7 @@ impl TishoraApp {
                 // Тонкая линия сверху отделяет плеер от контента.
                 p.line_segment(
                     [pos2(rect.left(), rect.top() + 0.5), pos2(rect.right(), rect.top() + 0.5)],
-                    Stroke::new(1.0, alpha(pal.text, 0.018)),
+                    Stroke::new(1.0_f32, alpha(pal.text, 0.018)),
                 );
                 let cy = rect.center().y;
                 let cx = rect.center().x;
@@ -3894,7 +4123,7 @@ impl TishoraApp {
                     .fill(mix(pal.surface2, pal.bg, 0.25))
                     .corner_radius(CornerRadius::same(16))
                     .inner_margin(Margin::same(22))
-                    .stroke(Stroke::new(1.0, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
                 ui.label(RichText::new(format!("Доступна версия {}", info.version)).font(f_bold(20.0)).color(pal.text));
@@ -3983,7 +4212,7 @@ impl TishoraApp {
                     .fill(mix(pal.surface2, pal.bg, 0.2))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::symmetric(16, 10))
-                    .stroke(Stroke::new(1.0, pal.border))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
                     .show(ui, |ui| {
                         ui.set_max_width(520.0);
                         ui.label(RichText::new(msg).font(f_rg(13.0)).color(pal.text));
@@ -4031,7 +4260,7 @@ impl TishoraApp {
         Frame::new()
             .fill(pal.surface)
             .corner_radius(CornerRadius::same(12))
-            .stroke(Stroke::new(1.0, pal.border))
+            .stroke(Stroke::new(1.0_f32, pal.border))
             .shadow(glass_shadow(&pal))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
@@ -4120,7 +4349,6 @@ impl TishoraApp {
     fn tile_row(&mut self, ui: &mut Ui, tracks: &[Track], key: &str) -> Option<usize> {
         let pal = self.pal;
         let mut clicked = None;
-        egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
         ScrollArea::horizontal()
             .id_salt(key)
             .auto_shrink([false, true])
@@ -4351,7 +4579,7 @@ impl TishoraApp {
                 let p = ui.painter().clone();
                 let fill = if resp.hovered() { mix(pal.surface, pal.text, 0.04) } else { pal.surface };
                 let stroke = if resp.hovered() { pal.border_strong } else { pal.border };
-                p.rect(cr, CornerRadius::same(14), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
+                p.rect(cr, CornerRadius::same(14), fill, Stroke::new(1.0_f32, stroke), StrokeKind::Inside);
                 let lr = Rect::from_min_size(pos2(cr.left() + 16.0, cr.center().y - 21.0), vec2(42.0, 42.0));
                 self.logo_tile(&p, lr, id, 10, 0.20);
                 p.text(pos2(lr.right() + 14.0, cr.center().y - 10.0), Align2::LEFT_CENTER, prov_name(id), f_sb(13.5), pal.text);
@@ -4384,7 +4612,7 @@ impl TishoraApp {
             let p = ui.painter();
             p.line_segment(
                 [pos2(r.center().x - gw / 2.0, r.center().y), pos2(r.center().x + gw / 2.0, r.center().y)],
-                Stroke::new(1.0, pal.border),
+                Stroke::new(1.0_f32, pal.border),
             );
         }
         ui.add_space(18.0);
@@ -4414,7 +4642,7 @@ impl TishoraApp {
     fn view_wave(&mut self, ui: &mut Ui) {
         let tracks_len = self.store.all_tracks().len();
         self.ensure_wave(tracks_len);
-        page_head(ui, &self.pal, "Персональная подборка", "Моя волна", "Rotor-рекомендации и офлайн-подбор только по лайкам и истории");
+        page_head(ui, &self.pal, "Персональная подборка", "Моя волна", "Rotor Яндекса, ВК Микс, волна Spotify и офлайн-подбор по лайкам и истории");
         if self.wave_loading.len() > 0 {
             self.muted_line(ui, "Загружаем рекомендации подключённых сервисов…");
             ui.add_space(8.0);
@@ -4456,6 +4684,7 @@ impl TishoraApp {
         for track in self.store.providers.yandex_lib.tracks.iter()
             .chain(self.store.providers.vk_lib.tracks.iter())
             .chain(self.store.providers.spotify_lib.tracks.iter())
+            .chain(self.store.spotify_links.iter())
             .chain(self.store.local.iter())
         {
             for part in [
@@ -4554,7 +4783,7 @@ impl TishoraApp {
         let source_options = [
             ("yandex", "Яндекс · Моя волна", self.has_service("yandex")),
             ("vk", "ВК · ВК Микс", self.has_service("vk")),
-            ("spotify", "Spotify · Подборка", self.has_service("spotify")),
+            ("spotify", "Spotify · Волна", self.has_service("spotify")),
         ];
         let pal = self.pal;
         let mut source_pick = None;
@@ -4627,6 +4856,8 @@ impl TishoraApp {
         let current_mix = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id);
         let vk_loading = self.wave_loading.contains("vk") && current_source == "vk";
         let vk_error = self.wave_errors.get("vk").cloned().filter(|_| current_source == "vk");
+        let spotify_loading = self.wave_loading.contains("spotify") && current_source == "spotify";
+        let spotify_error = self.wave_errors.get("spotify").cloned().filter(|_| current_source == "spotify");
 
         // Превью подборки: до 6 треков в одну-две колонки.
         let cols = if inner_w >= 680.0 { 2 } else { 1 };
@@ -4710,20 +4941,15 @@ impl TishoraApp {
             rect,
             CornerRadius::same(14),
             Color32::TRANSPARENT,
-            Stroke::new(1.0, pal.border),
+            Stroke::new(1.0_f32, pal.border),
             StrokeKind::Inside,
         );
 
         // ---------- Шапка
-        let badge = Rect::from_min_size(pos2(x0, y0 + 4.0), vec2(42.0, 42.0));
-        let badge_fill = mix(glow_a, glow_c, 0.5);
-        paint_card_glow(
-            &p,
-            badge.expand2(vec2(26.0, 20.0)),
-            &[(0.5, 0.5, 0.85, alpha(mix(glow_a, glow_b, 0.5), 0.55))],
-        );
-        p.rect_filled(badge, CornerRadius::same(13), badge_fill);
-        draw_eq_bars(&p, badge.center(), time, true, theme::readable_on(badge_fill), 22.0, 18.0);
+        // Значок волны — только полоски эквалайзера, без цветной плитки-квадрата:
+        // в минималистичной теме иконки рисуются без фоновых плашек.
+        let badge_center = pos2(x0 + 21.0, y0 + 25.0);
+        draw_eq_bars(&p, badge_center, time, true, pal.text, 22.0, 18.0);
 
         let refresh_label = "Другая волна";
         let play_label = "Слушать волну";
@@ -4748,11 +4974,11 @@ impl TishoraApp {
             (rect.right() - pad - btns_w, y0 + 6.0)
         };
         let hint_max = if narrow {
-            (inner_w - 54.0).max(120.0)
+            (inner_w - 44.0).max(120.0)
         } else {
-            (inner_w - 54.0 - btns_w - 20.0).max(140.0)
+            (inner_w - 44.0 - btns_w - 20.0).max(140.0)
         };
-        let tx = x0 + 54.0;
+        let tx = x0 + 44.0;
         let wave_title = match current_source {
             "vk" => "ВК Микс",
             "spotify" => "Волна Spotify",
@@ -4764,7 +4990,7 @@ impl TishoraApp {
                 "Любимые треки из вашей коллекции ВКонтакте".to_string()
             }
             "vk" => "Персональные рекомендации ВКонтакте — бесконечный поток".to_string(),
-            "spotify" => "Подборка по вашим лайкам и истории прослушиваний в Spotify".to_string(),
+            "spotify" => "Любимые исполнители и жанры из ваших топ-треков, недавних прослушиваний и новинок Spotify".to_string(),
             _ => format!("{}: {}", current_preset.label, current_preset.hint),
         };
         let hint_fit = ellipsize(ui, &hint, &f_rg(12.5), hint_max);
@@ -4839,7 +5065,7 @@ impl TishoraApp {
         cy += hero_wave_h + hero_gap_bottom;
         p.line_segment(
             [pos2(x0, cy - 6.0), pos2(x0 + inner_w, cy - 6.0)],
-            Stroke::new(1.0, alpha(pal.text, 0.045)),
+            Stroke::new(1.0_f32, alpha(pal.text, 0.045)),
         );
 
         if current_source == "spotify" {
@@ -4847,7 +5073,7 @@ impl TishoraApp {
             let note_font = f_rg(12.5);
             let note = ellipsize(
                 ui,
-                "Волна Spotify подбирается по лайкам, истории и сохранённым трекам.",
+                "Волна Spotify: топ-треки, недавние прослушивания, любимые исполнители и жанры. Играют 30-секундные превью.",
                 &note_font,
                 (inner_w - 4.0).max(80.0),
             );
@@ -4897,7 +5123,14 @@ impl TishoraApp {
                         "VK Микс пока не вернул треки. Попробуйте «Другую волну» или смените настройки.".to_string()
                     }
                 }
-                "spotify" => "Spotify пока не вернул треки. Послушайте несколько треков в Spotify и нажмите «Другая волна».".to_string(),
+                "spotify" if spotify_loading => "Собираем волну Spotify…".to_string(),
+                "spotify" => {
+                    if let Some(err) = &spotify_error {
+                        format!("Волна Spotify не собралась: {}", err)
+                    } else {
+                        "Spotify пока не вернул треки. Послушайте и сохраните несколько треков в Spotify и нажмите «Другая волна».".to_string()
+                    }
+                }
                 _ => "Пока нет лайков или прослушиваний для персонального подбора. Подключите Яндекс Музыку или послушайте несколько треков.".to_string(),
             };
             let empty_fit = ellipsize(ui, &empty_msg, &f_rg(13.0), (inner_w - 4.0).max(80.0));
@@ -4925,7 +5158,7 @@ impl TishoraApp {
                         r,
                         CornerRadius::same(9),
                         Color32::TRANSPARENT,
-                        Stroke::new(1.0, alpha(pal.accent, sa)),
+                        Stroke::new(1.0_f32, alpha(pal.accent, sa)),
                         StrokeKind::Inside,
                     );
                 }
@@ -5125,7 +5358,7 @@ impl TishoraApp {
                     .fill(mix(pal.surface2, pal.bg, 0.12))
                     .corner_radius(CornerRadius::same(18))
                     .inner_margin(Margin::same(22))
-                    .stroke(Stroke::new(1.0, pal.border_strong)),
+                    .stroke(Stroke::new(1.0_f32, pal.border_strong)),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -5156,7 +5389,7 @@ impl TishoraApp {
                 let div_y = hy + 50.0;
                 p.line_segment(
                     [pos2(hx, div_y), pos2(head.right(), div_y)],
-                    Stroke::new(1.0, alpha(pal.text, 0.05)),
+                    Stroke::new(1.0_f32, alpha(pal.text, 0.05)),
                 );
 
                 if current_source == "yandex" {
@@ -5591,9 +5824,11 @@ impl TishoraApp {
         let track_count = self.store.providers.yandex_lib.tracks.len()
             + self.store.providers.vk_lib.tracks.len()
             + self.store.providers.spotify_lib.tracks.len()
+            + self.store.spotify_links.len()
             + self.store.local.len();
         let playlists = self.store.all_playlists();
         let recent = recent_tracks(&self.store);
+        let link_tracks = self.store.spotify_links.clone();
         let conn = self.store.connected_ids().len();
         let cur = self.now_track();
         let mut go: Option<View> = None;
@@ -5683,6 +5918,24 @@ impl TishoraApp {
             ui.set_opacity(1.0);
         }
 
+        // ---------------- Spotify по ссылке
+        if !link_tracks.is_empty() {
+            ui.set_opacity(enter(0.20));
+            if section_head(
+                ui,
+                &pal,
+                "Spotify по ссылке",
+                Some("30-секундные превью без входа и Premium"),
+                Some("Добавить ссылку"),
+            ) {
+                settings_pick = Some(SettingsTab::Integrations);
+            }
+            if let Some(i) = self.tile_row(ui, &link_tracks, "home-spotify-links") {
+                play_pick = Some((link_tracks.clone(), i));
+            }
+            ui.set_opacity(1.0);
+        }
+
         // ---------------- Плейлисты из сервисов
         if !playlists.is_empty() {
             ui.set_opacity(enter(0.22));
@@ -5701,8 +5954,18 @@ impl TishoraApp {
         if conn < 3 {
             ui.add_space(10.0);
             ui.set_opacity(enter(0.28));
-            let svc_title = if conn > 0 { "Ваши сервисы" } else { "С чего начать" };
-            let svc_sub = if conn > 0 { "Нажмите на сервис, чтобы открыть настройки" } else { "Подключите любой сервис — и плеер откроется" };
+            let svc_title = if conn > 0 {
+                "Ваши сервисы"
+            } else if track_count > 0 {
+                "Сервисы"
+            } else {
+                "С чего начать"
+            };
+            let svc_sub = if conn > 0 || track_count > 0 {
+                "Нажмите на сервис, чтобы открыть настройки"
+            } else {
+                "Подключите любой сервис — и плеер откроется"
+            };
             section_head(ui, &pal, svc_title, Some(svc_sub), None);
             if self.svc_tiles(ui) {
                 settings_pick = Some(SettingsTab::Integrations);
@@ -5901,7 +6164,7 @@ impl TishoraApp {
             }
         });
         if focused {
-            p.rect(sr, CornerRadius::same(10), Color32::TRANSPARENT, Stroke::new(1.0, alpha(pal.accent, 0.55)), StrokeKind::Inside);
+            p.rect(sr, CornerRadius::same(10), Color32::TRANSPARENT, Stroke::new(1.0_f32, alpha(pal.accent, 0.55)), StrokeKind::Inside);
         }
         ui.add_space(16.0);
 
@@ -5950,27 +6213,30 @@ impl TishoraApp {
                 let key = format!("search-{}-tracks", prov);
                 self.track_list(ui, &catalog.tracks, &key);
             }
-            for (heading, items, key) in [
+            for (heading, items, _key) in [
                 ("Исполнители", catalog.artists, "artists"),
                 ("Альбомы", catalog.albums, "albums"),
                 ("Плейлисты", catalog.playlists, "playlists"),
             ] {
                 if items.is_empty() { continue; }
                 section_head(ui, &pal, heading, Some(&format!("{} найдено", items.len())), None);
-                for (idx, item) in items.iter().enumerate() {
+                for item in &items {
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
                     if resp.hovered() { ui.painter().rect_filled(r, CornerRadius::same(7), pal.surface); }
-                    ui.painter().text(pos2(r.left() + 10.0, r.center().y - 7.0), Align2::LEFT_CENTER,
-                        ellipsize(ui, &item.title, &f_sb(13.0), r.width() - 24.0), f_sb(13.0), pal.text);
+                    let cover_r = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 15.0), vec2(30.0, 30.0));
+                    let p = ui.painter().clone();
+                    self.draw_cover(&p, cover_r, 6, &item.cover, prov_tint(prov), &first_letter(&item.title), pal.bg);
+                    let tx = cover_r.right() + 10.0;
+                    let text_w = (r.right() - 10.0 - tx).max(40.0);
+                    p.text(pos2(tx, r.center().y - 7.0), Align2::LEFT_CENTER,
+                        ellipsize(ui, &item.title, &f_sb(13.0), text_w), f_sb(13.0), pal.text);
                     if !item.subtitle.is_empty() {
-                        ui.painter().text(pos2(r.left() + 10.0, r.center().y + 10.0), Align2::LEFT_CENTER,
-                            ellipsize(ui, &item.subtitle, &f_rg(11.0), r.width() - 24.0), f_rg(11.0), text3(&pal));
+                        p.text(pos2(tx, r.center().y + 10.0), Align2::LEFT_CENTER,
+                            ellipsize(ui, &item.subtitle, &f_rg(11.0), text_w), f_rg(11.0), text3(&pal));
                     }
                     if resp.clicked() && !item.url.is_empty() { let _ = webbrowser::open(&item.url); }
                     if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
-                    let _ = idx;
                 }
-                let _ = key;
             }
             ui.add_space(16.0);
         }
@@ -5986,8 +6252,11 @@ impl TishoraApp {
             "Треки и плейлисты подключённых сервисов",
         );
         self.library_tabs(ui, 0);
-        if !self.store.has_connected() {
-            self.empty_note(ui, "Сервисы не подключены. Подключите сервис или добавьте локальные файлы.");
+        if !self.store.has_connected() && self.store.spotify_links.is_empty() {
+            self.empty_note(
+                ui,
+                "Сервисы не подключены. Подключите сервис, добавьте локальные файлы или вставьте ссылку на трек Spotify в настройках.",
+            );
             ui.add_space(12.0);
             if inline_btn(ui, &pal, Id::new("lib-connect"), "Подключить сервис", Some(IC_PLUG), BK::Primary, true) {
                 self.open_settings(SettingsTab::Integrations);
@@ -6036,9 +6305,6 @@ impl TishoraApp {
                 tracks_word(*total),
                 plural_ru(*pls, "плейлист", "плейлиста", "плейлистов")
             ));
-            if *p_id == "spotify" && !user.product.is_empty() && !user.product.eq_ignore_ascii_case("premium") {
-                meta.push_str(" · без Premium");
-            }
             let mf = f_rg(11.5);
             hp.text(pos2(tx, hr.center().y + 9.0), Align2::LEFT_CENTER, ellipsize(ui, &meta, &mf, text_max), mf, text3(&pal));
             if paint_btn(ui, &pal, Id::new(("lib-sync", *p_id)), br, btn_label, Some(IC_SYNC), BK::Glass, !busy, 12.5, 8).clicked() {
@@ -6059,13 +6325,36 @@ impl TishoraApp {
             }
             ui.add_space(16.0);
             let (dr, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
-            ui.painter().line_segment([dr.left_top(), dr.right_top()], Stroke::new(1.0, pal.border));
+            ui.painter().line_segment([dr.left_top(), dr.right_top()], Stroke::new(1.0_f32, pal.border));
             ui.add_space(16.0);
         }
         let playlists = self.store.all_playlists();
         if !playlists.is_empty() {
             section_head(ui, &pal, "Плейлисты", Some("Импортированы из подключённых сервисов"), None);
             self.playlist_grid(ui, &playlists, "lib-pls");
+        }
+        let links = self.store.spotify_links.clone();
+        if !links.is_empty() {
+            section_head(
+                ui,
+                &pal,
+                "Spotify по ссылке",
+                Some("30-секундные превью без входа и Premium; полный трек открывается в Spotify"),
+                None,
+            );
+            self.track_list(ui, &links, "lib-spotify-links");
+            ui.add_space(10.0);
+            if inline_btn(
+                ui,
+                &pal,
+                Id::new("lib-add-spotify-link"),
+                "Добавить ссылку Spotify",
+                Some(IC_PLUS),
+                BK::Glass,
+                true,
+            ) {
+                self.open_settings(SettingsTab::Integrations);
+            }
         }
     }
 
@@ -6211,51 +6500,51 @@ impl TishoraApp {
                         .map(|u| u.name.clone())
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| "аккаунт Spotify".into());
-                    let prod = lib.user.as_ref().map(|u| u.product.clone()).unwrap_or_default();
-                    let tail = if !prod.is_empty() && !prod.eq_ignore_ascii_case("premium") {
-                        format!(" · тариф {}", prod)
-                    } else {
-                        String::new()
-                    };
                     Some(format!(
-                        "{} · {} · {}{}",
+                        "{} · {} · {}",
                         who,
                         tracks_word(lib.tracks.len()),
                         plural_ru(lib.playlists.len(), "плейлист", "плейлиста", "плейлистов"),
-                        tail
                     ))
                 }
             }
         } else {
             None
         };
-        let spotify_no_premium = id == "spotify"
+        let spotify_builtin = api::spotify_has_builtin_client();
+        let desc = prov_desc(id);
+        // Старый токен мог быть выдан без доступов user-top-read / user-read-recently-played,
+        // нужных «Волне Spotify»: подсказываем войти заново.
+        let spotify_scope_stale = id == "spotify"
             && connected
-            && self
-                .store
-                .providers
-                .spotify_lib
-                .user
-                .as_ref()
-                .map(|u| !u.product.is_empty() && !u.product.eq_ignore_ascii_case("premium"))
-                .unwrap_or(false);
+            && !self.spotify_logging
+            && !api::spotify_has_wave_scopes(&self.store.providers.spotify.scope);
+        let spotify_adv_open = self.spotify_advanced_open;
         let yandex_login_ui = self.yandex_login.as_ref().map(|y| (y.user_code.clone(), y.url.clone()));
         let last_msg = self.last_sync_msg.get(id).cloned();
 
         let mut do_sync = false;
         let mut do_logout = false;
         let mut do_login = false;
+        let mut spotify_relogin = false;
+        let mut toggle_spotify_adv = false;
         let mut do_vk_connect = false;
         let mut do_vk_open = false;
         let mut yandex_cancel = false;
         let mut yandex_reopen = false;
         let mut spotify_cancel = false;
+        let mut spotify_open_dev = false;
+        let mut spotify_copy_redirect = false;
+        let mut spotify_link_submit = false;
+        let mut spotify_link_play: Option<usize> = None;
+        let mut spotify_link_open: Option<String> = None;
+        let mut spotify_link_remove: Option<String> = None;
 
         glass_card(ui, &pal, 16, if connected { 0.05 } else { 0.0 }, 18, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 let w = ui.available_width();
                 let desc_w = (w - 70.0).max(120.0);
-                let desc_h = measure_h(ui, prov_desc(id), f_rg(12.5), desc_w);
+                let desc_h = measure_h(ui, &desc, f_rg(12.5), desc_w);
                 let status_h = if status_line.is_some() { 18.0 } else { 0.0 };
                 let header_h = 25.0 + desc_h + status_h + 10.0;
                 let (hr, _) = ui.allocate_exact_size(vec2(w, header_h), Sense::hover());
@@ -6281,7 +6570,7 @@ impl TishoraApp {
                 } else {
                     p.text(pr.center(), Align2::CENTER_CENTER, status, pfont, pcol);
                 }
-                paragraph(ui, pos2(tx, hr.top() + 25.0), desc_w, prov_desc(id), f_rg(12.5), pal.text2);
+                paragraph(ui, pos2(tx, hr.top() + 25.0), desc_w, &desc, f_rg(12.5), pal.text2);
                 if let Some(line) = &status_line {
                     let lf = f_rg(12.5);
                     p.text(
@@ -6317,7 +6606,7 @@ impl TishoraApp {
                                 .fill(mix(pal.bg, pal.accent, 0.08))
                                 .corner_radius(CornerRadius::same(12))
                                 .inner_margin(Margin::same(14))
-                                .stroke(Stroke::new(1.0, alpha(pal.accent, 0.30)))
+                                .stroke(Stroke::new(1.0_f32, alpha(pal.accent, 0.30)))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.label(RichText::new("Код для входа в Яндекс").font(f_rg(12.5)).color(pal.text2));
@@ -6404,71 +6693,334 @@ impl TishoraApp {
                         }
                     }
                     _ => {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Client ID").font(f_rg(13.0)).color(pal.text2));
-                            let idw = (w - 350.0).clamp(160.0, 300.0);
-                            input_field(ui, &pal, &mut self.spotify_input, "Client ID приложения из Developer Dashboard", idw, false);
-                            if connected {
-                                if inline_btn(
-                                    ui,
-                                    &pal,
-                                    Id::new("sp-sync"),
-                                    if syncing { "Синхронизация…" } else { "Синхронизировать" },
-                                    Some(IC_SYNC),
-                                    BK::Primary,
-                                    !syncing,
-                                ) {
-                                    do_sync = true;
-                                }
-                                if inline_btn(ui, &pal, Id::new("sp-logout"), "Выйти", None, BK::Ghost, true) {
-                                    do_logout = true;
-                                }
-                            } else if !spotify_logging
-                                && inline_btn(ui, &pal, Id::new("sp-login"), "Войти через Spotify", None, BK::SpotifyGreen, true)
-                            {
-                                do_login = true;
-                            }
-                        });
-                        ui.add_space(2.0);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Redirect URI:").font(f_rg(12.5)).color(pal.text2));
-                            ui.add(
-                                Label::new(RichText::new(api::SPOTIFY_REDIRECT).monospace().size(12.0).color(pal.accent2))
-                                    .selectable(true),
-                            );
-                            ui.label(
-                                RichText::new("— добавьте его в настройках приложения Spotify (Edit settings → Redirect URIs).")
-                                    .font(f_rg(12.5))
-                                    .color(pal.text2),
-                            );
-                        });
-                        if spotify_logging {
-                            ui.add_space(2.0);
+                        // Сборка без встроенного Client ID: без пошаговой инструкции
+                        // непонятно, где взять Client ID и куда вписать Redirect URI.
+                        let spotify_onboarding = !connected && !spotify_builtin && !spotify_logging;
+                        if spotify_onboarding {
+                            Frame::new()
+                                .fill(mix(pal.bg, pal.accent, 0.06))
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(Margin::same(14))
+                                .stroke(Stroke::new(1.0_f32, alpha(pal.accent, 0.22)))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                                    ui.add(
+                                        Label::new(RichText::new("Как подключить Spotify").font(f_sb(13.5)).color(pal.text))
+                                            .wrap(),
+                                    );
+                                    for (n, text) in [
+                                        "Откройте Spotify Developer Dashboard и нажмите Create app: название и описание любые, тип — Web API.",
+                                        "В настройках приложения (Settings → Redirect URIs) добавьте Redirect URI из поля ниже.",
+                                        "Скопируйте Client ID со страницы приложения, вставьте его в поле ниже и нажмите «Войти через Spotify» — откроется браузер, после согласия Tishora сама получит токен и загрузит библиотеку.",
+                                    ]
+                                    .iter()
+                                    .enumerate()
+                                    {
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(format!("{}. {}", n + 1, text))
+                                                    .font(f_rg(12.5))
+                                                    .color(pal.text2),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new("Тариф Spotify Developer Personal открывает Web API только владельцу приложения с Premium и аккаунтам из User Management (до 5). Остальным вход доступен, но библиотека, поиск и волна ответят 403. Играют 30-секундные превью, полный трек открывается в Spotify. Если Premium нет — вставьте ссылку на трек в блок «Spotify по ссылке» ниже: превью сыграет без входа, Client ID и Premium.")
+                                                .font(f_rg(11.5))
+                                                .color(text3(&pal)),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        if inline_btn(
+                                            ui,
+                                            &pal,
+                                            Id::new("sp-open-dev"),
+                                            "Открыть Developer Dashboard",
+                                            Some(IC_EXTERNAL),
+                                            BK::Glass,
+                                            true,
+                                        ) {
+                                            spotify_open_dev = true;
+                                        }
+                                    });
+                                });
+                        }
+                        if connected || spotify_logging || spotify_builtin {
                             ui.horizontal(|ui| {
-                                if inline_btn(ui, &pal, Id::new("sp-cancel"), "Отмена", None, BK::Ghost, true) {
+                                if connected {
+                                    if inline_btn(
+                                        ui,
+                                        &pal,
+                                        Id::new("sp-sync"),
+                                        if syncing { "Синхронизация…" } else { "Синхронизировать" },
+                                        Some(IC_SYNC),
+                                        BK::Primary,
+                                        !syncing,
+                                    ) {
+                                        do_sync = true;
+                                    }
+                                    if !spotify_logging
+                                        && inline_btn(ui, &pal, Id::new("sp-relogin"), "Войти заново", Some(IC_PLUG), BK::Glass, true)
+                                    {
+                                        spotify_relogin = true;
+                                    }
+                                    if inline_btn(ui, &pal, Id::new("sp-logout"), "Выйти", None, BK::Ghost, true) {
+                                        do_logout = true;
+                                    }
+                                } else if !spotify_logging
+                                    && inline_btn(ui, &pal, Id::new("sp-login"), "Войти через Spotify", Some(IC_PLUG), BK::SpotifyGreen, true)
+                                {
+                                    do_login = true;
+                                }
+                                if spotify_logging && inline_btn(ui, &pal, Id::new("sp-cancel"), "Отмена", None, BK::Ghost, true) {
                                     spotify_cancel = true;
                                 }
-                                ui.add(
-                                    Label::new(
-                                        RichText::new("Ожидаем подтверждение в браузере… Разрешите доступ — окно закроется само.")
-                                            .font(f_rg(12.5))
-                                            .color(pal.text2),
-                                    )
-                                    .wrap(),
-                                );
                             });
                         }
-                        if spotify_no_premium {
-                            ui.add_space(2.0);
+                        if spotify_logging {
                             ui.add(
                                 Label::new(
-                                    RichText::new("Аккаунт без Spotify Premium: Spotify API может отвечать 403, и импорт не сработает. Это ограничение самого Spotify для личных приложений.")
+                                    RichText::new("Ожидаем подтверждение в браузере… Разрешите доступ — вход завершится сам.")
+                                        .font(f_rg(12.5))
+                                        .color(pal.text2),
+                                )
+                                .wrap(),
+                            );
+                        } else if !connected && spotify_builtin {
+                            ui.add(
+                                Label::new(
+                                    RichText::new("Один клик: откроется страница Spotify, после согласия Tishora сама получит токен и загрузит библиотеку. Играют 30-секундные превью, полные треки открываются в Spotify.")
+                                        .font(f_rg(12.5))
+                                        .color(pal.text2),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        if spotify_scope_stale && !spotify_logging {
+                            ui.add(
+                                Label::new(
+                                    RichText::new("Чтобы «Волна Spotify» учитывала топ-треки, недавние прослушивания и жанры, нажмите «Войти заново» — старый токен выдан без новых доступов.")
                                         .font(f_rg(12.5))
                                         .color(hex_amber()),
                                 )
                                 .wrap(),
                             );
                         }
+                        // Client ID и Redirect URI — «расширенные настройки»: нужны, только
+                        // если в сборке нет встроенного Client ID или пользователь хочет
+                        // подключить собственное приложение Spotify.
+                        if !spotify_builtin || spotify_adv_open {
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Client ID").font(f_rg(13.0)).color(pal.text2));
+                                let idw = (w - 350.0).clamp(160.0, 300.0);
+                                input_field(ui, &pal, &mut self.spotify_input, "Client ID приложения из Developer Dashboard", idw, false);
+                                if spotify_builtin {
+                                    ui.label(RichText::new("пусто — встроенный Client ID Tishora").font(f_rg(11.5)).color(text3(&pal)));
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("Redirect URI:").font(f_rg(12.5)).color(pal.text2));
+                                ui.add(
+                                    Label::new(RichText::new(api::SPOTIFY_REDIRECT).monospace().size(12.0).color(pal.accent2))
+                                        .selectable(true),
+                                );
+                                if inline_btn(ui, &pal, Id::new("sp-copy-redirect"), "Скопировать", None, BK::Ghost, true) {
+                                    spotify_copy_redirect = true;
+                                }
+                                ui.label(
+                                    RichText::new("— добавьте его в настройках приложения Spotify (Edit settings → Redirect URIs).")
+                                        .font(f_rg(12.5))
+                                        .color(pal.text2),
+                                );
+                            });
+                            if spotify_builtin {
+                                let note = if self.store.providers.spotify.client_id.trim().is_empty() {
+                                    "В тарифе Spotify Personal встроенный Client ID работает только для владельца приложения и до 5 аккаунтов из User Management. Для остальных аккаунтов укажите Client ID своего приложения — для всех пользователей Spotify выдаёт Client ID только приложениям Business-тарифа."
+                                } else {
+                                    "Сейчас используется ваш Client ID. Очистите поле выше, чтобы войти через встроенный Client ID Tishora."
+                                };
+                                ui.add(
+                                    Label::new(RichText::new(note).font(f_rg(11.5)).color(text3(&pal)))
+                                        .wrap(),
+                                );
+                            }
+                        }
+                        if spotify_onboarding {
+                            ui.add_space(2.0);
+                            if inline_btn(
+                                ui,
+                                &pal,
+                                Id::new("sp-login"),
+                                "Войти через Spotify",
+                                Some(IC_PLUG),
+                                BK::SpotifyGreen,
+                                true,
+                            ) {
+                                do_login = true;
+                            }
+                        }
+                        if spotify_builtin && !spotify_logging {
+                            ui.horizontal(|ui| {
+                                if inline_btn(
+                                    ui,
+                                    &pal,
+                                    Id::new("sp-adv-toggle"),
+                                    if spotify_adv_open { "Скрыть расширенные настройки" } else { "Расширенные настройки" },
+                                    Some(IC_SETTINGS),
+                                    BK::Ghost,
+                                    true,
+                                ) {
+                                    toggle_spotify_adv = true;
+                                }
+                            });
+                        }
+                        // Spotify по ссылке: 30-секундное превью через публичную
+                        // embed-страницу — без входа, Client ID и Premium.
+                        ui.add_space(6.0);
+                        Frame::new()
+                            .fill(pal.surface2)
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::same(12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                                ui.label(
+                                    RichText::new("Spotify по ссылке — без входа и Premium")
+                                        .font(f_sb(12.5))
+                                        .color(pal.text),
+                                );
+                                ui.add(
+                                    Label::new(
+                                        RichText::new("Вставьте ссылку на трек: Tishora сыграет 30-секундное превью, а полный трек откроется в Spotify (подойдёт бесплатный аккаунт).")
+                                            .font(f_rg(11.5))
+                                            .color(text3(&pal)),
+                                    )
+                                    .wrap(),
+                                );
+                                ui.horizontal(|ui| {
+                                    let idw = (w - 220.0).clamp(180.0, 460.0);
+                                    input_field(
+                                        ui,
+                                        &pal,
+                                        &mut self.spotify_link_input,
+                                        "https://open.spotify.com/track/…",
+                                        idw,
+                                        false,
+                                    );
+                                    if inline_btn(
+                                        ui,
+                                        &pal,
+                                        Id::new("sp-link-play"),
+                                        if self.spotify_link_loading { "Загружаем…" } else { "Слушать превью" },
+                                        Some(IC_PLAY),
+                                        BK::SpotifyGreen,
+                                        !self.spotify_link_loading,
+                                    ) {
+                                        spotify_link_submit = true;
+                                    }
+                                });
+                                let links = self.store.spotify_links.clone();
+                                if !links.is_empty() {
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(format!("Сохранённые ссылки · {}", links.len()))
+                                            .font(f_sb(11.5))
+                                            .color(text3(&pal)),
+                                    );
+                                    for (i, t) in links.iter().enumerate() {
+                                        let (rect, resp) =
+                                            ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                                        let current = self.current_id.as_deref() == Some(t.id.as_str());
+                                        let p = ui.painter().clone();
+                                        if current || resp.hovered() {
+                                            p.rect_filled(
+                                                rect,
+                                                CornerRadius::same(7),
+                                                if current { alpha(pal.accent, 0.08) } else { alpha(pal.text, 0.03) },
+                                            );
+                                        }
+                                        let cover_r = Rect::from_min_size(
+                                            pos2(rect.left() + 4.0, rect.center().y - 14.0),
+                                            vec2(28.0, 28.0),
+                                        );
+                                        self.draw_cover(
+                                            &p,
+                                            cover_r,
+                                            5,
+                                            &t.cover,
+                                            prov_tint("spotify"),
+                                            &first_letter(&t.title),
+                                            pal.surface2,
+                                        );
+                                        let del_r = Rect::from_center_size(
+                                            pos2(rect.right() - 48.0, rect.center().y),
+                                            vec2(28.0, 28.0),
+                                        );
+                                        let ext_r = Rect::from_center_size(
+                                            pos2(rect.right() - 18.0, rect.center().y),
+                                            vec2(28.0, 28.0),
+                                        );
+                                        let del_resp = ui.interact(del_r, Id::new(("sp-link-del", i, &t.id)), Sense::click());
+                                        let ext_resp = ui.interact(ext_r, Id::new(("sp-link-ext", i, &t.id)), Sense::click());
+                                        let tx = cover_r.right() + 9.0;
+                                        let tw = (del_r.left() - 6.0 - tx).max(60.0);
+                                        let tf = f_sb(12.5);
+                                        p.text(
+                                            pos2(tx, rect.center().y - 7.0),
+                                            Align2::LEFT_CENTER,
+                                            ellipsize(ui, &t.title, &tf, tw),
+                                            tf,
+                                            if current { pal.accent } else { pal.text },
+                                        );
+                                        let af = f_rg(11.0);
+                                        let sub = if t.src.is_some() {
+                                            t.artist.clone()
+                                        } else {
+                                            format!("{} · нет превью", t.artist)
+                                        };
+                                        p.text(
+                                            pos2(tx, rect.center().y + 8.0),
+                                            Align2::LEFT_CENTER,
+                                            ellipsize(ui, &sub, &af, tw),
+                                            af,
+                                            text3(&pal),
+                                        );
+                                        icon(
+                                            &p,
+                                            ext_r.center(),
+                                            14.0,
+                                            IC_EXTERNAL,
+                                            if ext_resp.hovered() { pal.text } else { text3(&pal) },
+                                        );
+                                        icon(
+                                            &p,
+                                            del_r.center(),
+                                            12.0,
+                                            IC_CLOSE,
+                                            if del_resp.hovered() { hex_red() } else { text3(&pal) },
+                                        );
+                                        if ext_resp.hovered() || del_resp.hovered() || resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        if del_resp.clicked() {
+                                            spotify_link_remove = Some(t.id.clone());
+                                        } else if ext_resp.clicked() {
+                                            spotify_link_open = Some(
+                                                t.external_url
+                                                    .clone()
+                                                    .unwrap_or_else(|| format!("https://open.spotify.com/track/{}", t.provider_id)),
+                                            );
+                                        } else if resp.clicked() {
+                                            spotify_link_play = Some(i);
+                                        }
+                                    }
+                                }
+                            });
                     }
                 }
                 if let Some(msg) = &last_msg {
@@ -6482,6 +7034,30 @@ impl TishoraApp {
         }
         if do_vk_open {
             let _ = webbrowser::open(api::VK_AUTH_URL);
+        }
+        if spotify_open_dev {
+            let _ = webbrowser::open("https://developer.spotify.com/dashboard");
+        }
+        if spotify_copy_redirect {
+            ui.ctx().copy_text(api::SPOTIFY_REDIRECT.to_string());
+            self.toast("Redirect URI скопирован в буфер обмена");
+        }
+        if spotify_link_submit {
+            self.start_spotify_link();
+        }
+        if let Some(i) = spotify_link_play {
+            let links = self.store.spotify_links.clone();
+            if i < links.len() {
+                self.play_context(&links, i);
+            }
+        }
+        if let Some(url) = spotify_link_open {
+            let _ = webbrowser::open(&url);
+        }
+        if let Some(id) = spotify_link_remove {
+            self.store.spotify_links.retain(|t| t.id != id);
+            self.store.save();
+            self.toast("Трек удалён из «Spotify по ссылке»");
         }
         if do_vk_connect {
             let token = api::parse_vk_token(&self.vk_input);
@@ -6501,6 +7077,19 @@ impl TishoraApp {
             } else {
                 self.start_spotify_login();
             }
+        }
+        if toggle_spotify_adv {
+            self.spotify_advanced_open = !self.spotify_advanced_open;
+        }
+        if spotify_relogin {
+            // Сбрасываем старые токены (библиотека останется до новой синхронизации)
+            // и сразу запускаем вход — новый токен получит свежие доступы.
+            self.store.providers.spotify.access_token.clear();
+            self.store.providers.spotify.refresh_token.clear();
+            self.store.providers.spotify.expires_at = 0;
+            self.store.providers.spotify.connected = false;
+            self.store.save();
+            self.start_spotify_login();
         }
         if yandex_reopen {
             if let Some(y) = &self.yandex_login {
@@ -6565,7 +7154,7 @@ impl TishoraApp {
         let p = ui.painter().clone();
         p.line_segment(
             [pos2(outer.left(), outer.bottom() - 0.5), pos2(outer.right(), outer.bottom() - 0.5)],
-            Stroke::new(1.0, pal.border),
+            Stroke::new(1.0_f32, pal.border),
         );
         let n = labels.len();
         let active = active.min(n - 1);
@@ -6682,7 +7271,7 @@ impl TishoraApp {
                         rect,
                         CornerRadius::same(10),
                         tp.bg,
-                        Stroke::new(if selected { 1.6 } else { 1.0 }, border),
+                        Stroke::new(if selected { 1.6 } else { 1.0_f32 }, border),
                         StrokeKind::Inside,
                     );
                     let name_fit = ellipsize(ui, name, &f_sb(13.0), (rect.width() - 64.0).max(40.0));
@@ -6779,7 +7368,7 @@ impl TishoraApp {
                             rect,
                             CornerRadius::same(8),
                             Color32::TRANSPARENT,
-                            Stroke::new(1.0, stroke),
+                            Stroke::new(1.0_f32, stroke),
                             StrokeKind::Inside,
                         );
                         painter.circle_filled(pos2(rect.left() + 15.0, rect.center().y), 5.5, color);
@@ -6907,7 +7496,7 @@ impl TishoraApp {
                 thumb,
                 CornerRadius::same(8),
                 Color32::TRANSPARENT,
-                Stroke::new(1.0, pal.border),
+                Stroke::new(1.0_f32, pal.border),
                 StrokeKind::Inside,
             );
             let path = self.store.state.bg_image.trim();
@@ -7022,6 +7611,19 @@ impl TishoraApp {
                 });
             });
             if self.store.state.discord_rpc {
+                let status = self.discord.status();
+                let line = match status {
+                    discord::Status::Disabled => "Подключаемся к Discord…".to_string(),
+                    _ => status.text_ru(),
+                };
+                let color = if status.is_problem() {
+                    hex_red()
+                } else if status.is_connected() {
+                    pal.accent
+                } else {
+                    pal.text2
+                };
+                ui.add(Label::new(RichText::new(line).font(f_rg(12.0)).color(color)).wrap());
                 ui.ctx().request_repaint_after(Duration::from_millis(700));
             }
         });
@@ -7589,7 +8191,7 @@ impl TishoraApp {
             );
             child.set_clip_rect(qr.intersect(ui.clip_rect()));
             let qp = child.painter().clone();
-            qp.rect(qr, CornerRadius::same(14), pal.surface, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+            qp.rect(qr, CornerRadius::same(14), pal.surface, Stroke::new(1.0_f32, pal.border), StrokeKind::Inside);
             let mut inner = child.new_child(
                 egui::UiBuilder::new()
                     .max_rect(qr.shrink2(vec2(16.0, 14.0)))
@@ -7810,7 +8412,8 @@ impl eframe::App for TishoraApp {
         let gate = self.open_playlist.is_none()
             && self.view == View::Home
             && !self.store.has_connected()
-            && self.store.local.is_empty();
+            && self.store.local.is_empty()
+            && self.store.spotify_links.is_empty();
 
         let center_fill = self.chrome(self.pal.bg, if self.store.state.dark_mode { 0.72 } else { 0.76 });
         if self.now_playing {

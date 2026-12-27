@@ -152,7 +152,6 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Mutex<Playback>>) {
     };
     let _stream = stream;
     let mut sink: Option<Sink> = None;
-    let mut volume: f32;
 
     loop {
         let cmd = match rx.recv_timeout(Duration::from_millis(100)) {
@@ -163,7 +162,6 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Mutex<Playback>>) {
         if let Some(cmd) = cmd {
             match cmd {
                 AudioCmd::PlayUrl { id, cache_key, url, volume: vol, fallback_duration } => {
-                    volume = vol;
                     if let Some(s) = sink.take() {
                         s.stop();
                     }
@@ -199,10 +197,9 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Mutex<Playback>>) {
                             }
                         }
                     }
-                    open_and_play(&handle, &mut sink, &path, fallback_duration, volume, &shared);
+                    open_and_play(&handle, &mut sink, &path, fallback_duration, vol, &shared);
                 }
                 AudioCmd::PlayFile { id, path, volume: vol, fallback_duration } => {
-                    volume = vol;
                     if let Some(s) = sink.take() {
                         s.stop();
                     }
@@ -218,7 +215,7 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Mutex<Playback>>) {
                         set_error(&shared, "Файл не найден. Возможно, он был перемещён или удалён.".into());
                         continue;
                     }
-                    open_and_play(&handle, &mut sink, &pb, fallback_duration, volume, &shared);
+                    open_and_play(&handle, &mut sink, &pb, fallback_duration, vol, &shared);
                 }
                 AudioCmd::Pause => {
                     if let Some(s) = sink.as_ref() {
@@ -257,7 +254,6 @@ fn audio_loop(rx: Receiver<AudioCmd>, shared: Arc<Mutex<Playback>>) {
                     }
                 }
                 AudioCmd::SetVolume(v) => {
-                    volume = v;
                     if let Some(s) = sink.as_ref() {
                         s.set_volume(v);
                     }

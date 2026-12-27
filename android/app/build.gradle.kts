@@ -19,6 +19,12 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        // Встроенный Client ID Spotify (необязательно): задаётся переменной
+        // окружения TISHORA_SPOTIFY_CLIENT_ID при сборке и попадает в BuildConfig.
+        val spotifyClientId = (System.getenv("TISHORA_SPOTIFY_CLIENT_ID") ?: "").trim()
+        val escapedSpotifyClientId = spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$escapedSpotifyClientId\"")
     }
 
     buildTypes {

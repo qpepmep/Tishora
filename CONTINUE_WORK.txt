@@ -72,3 +72,157 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 5. В конце обновить docs/README только после проверенного изменения, проверить git diff/status и сохранить незакоммиченные пользовательские работы.
 
 Изменённые нами файлы: rust/src/api.rs, rust/src/ui.rs, rust/src/wave.rs, docs/js/data.js. Новый этот файл CONTINUE_WORK.txt.
+
+=== SPOTIFY: вход в один клик, «Волна Spotify», превью и API 2026 года (27 декабря 2026) ===
+
+СДЕЛАНО
+1. Встроенный Client ID (необязательный): rust/build.rs + option_env!("TISHORA_SPOTIFY_CLIENT_ID") -> api::SPOTIFY_DEFAULT_CLIENT_ID; Android app/build.gradle.kts -> BuildConfig.SPOTIFY_CLIENT_ID (buildFeatures.buildConfig = true). В настройках хранится пользовательский Client ID (или пусто), эффективный считается при входе/refresh (api::spotify_effective_client_id / SpotifyApi.effectiveClientId). В UI одна кнопка «Войти через Spotify», поля Client ID/Redirect URI — в сворачиваемых «Расширенных настройках» (раскрыты, если встроенного ID нет или сохранён свой ID).
+2. Spotify Web API 2026: плейлисты через /playlists/{id}/items (items[].item, fallback items[].track; 403/404 редакционных плейлистов Spotify пропускаются); /search limit=10 с пагинацией (2 страницы); /recommendations удалён; User.product не запрашивается; scope дополнен user-top-read user-read-recently-played.
+3. Превью: preview_url из Web API больше не приходит. Трек без src остаётся играбельным (Rust wave::wave_playable, Android Track.isPlayable/wavePlayable). При воспроизведении 30-секундное превью достаётся лениво со страницы https://open.spotify.com/embed/track/{id} (audioPreview.url, Accept-Language: en) и кэшируется в трек (Rust cache_spotify_preview; Android PlayerManager.persistSpotifyPreview + ResolvingDataSource через tishora://spotify/{id}). Поддержаны экранированные ссылки (https:\/\/... и \u0026). Если превью нет у 3-4 треков подряд — открывается external_url в Spotify (Rust) / ошибка с кнопкой «Открыть в Spotify» (Android).
+4. «Волна Spotify» без /recommendations: сиды из /me/top/tracks (short_term+medium_term), /me/player/recently-played, /me/tracks, истории Tishora (/tracks?ids=), жанры через /artists?ids=, поиск /search?type=track&limit=10 по top-3 исполнителям (artist:"...") и top-2 жанрам (genre:"..."); до 24 новых + 12 знакомых, перемешивание, догрузка append при прослушивании (Rust fetch_more_spotify / Android fetchMoreSpotify, флаг exhausted). Превью при сборке волны не резолвятся.
+5. Ошибки/сессия: понятные сообщения (invalid_grant — refresh-токен живёт 6 месяцев, invalid_client, 429, 403/404, 5xx, нет связи); в карточке Spotify подсказка «Войти заново», если в токене нет wave-scope (api::spotify_has_wave_scopes / SpotifyApi.hasWaveScopes).
+6. Android UI: источник «Spotify · Волна» в HomeScreen и в настройках волны (Sheets.kt; у Spotify нет настроек настроения/жанра — показывается пояснение), подпись в SettingsScreen, карточка входа с встроенным ID (AuthSheets.kt), описания в ServicesScreen/GateScreen.
+7. README.md: раздел «Spotify» обновлён (встроенный Client ID, тарифы Personal/Business, способы входа, волна, превью). CHANGELOG.md и CHANGELOG.en.md: добавлен подраздел «Spotify: вход в один клик и „Волна Spotify“» в 0.2.1.
+
+ПРОВЕРЕНО
+- Rust: cargo check — успешно (только предупреждения). cargo test — 54 теста: 51 passed, 0 failed, 3 ignored (в т.ч. spotify_tests: embed-парсер с экранированными ссылками, map_spotify_track, playlist_entry, friendly_error, effective_client_id; wave::tests: spotify_track_without_src_is_kept_for_lazy_preview, unplayable_spotify_tracks_are_skipped).
+- Android: НЕ компилировался и тесты не запускались — на машине нет Android SDK (и нет интернета/Gradle для скачивания). Код и тесты (SpotifyApiTest, SpotifyAuthTest, ModelsTest, WaveTest) проверены вручную.
+- Живой вход Spotify и запросы к Web API не проверялись (нет аккаунта/токена); embed-превью проверялись ранее вручную на 5 треках.
+
+ЧТО НУЖНО ДЛЯ РЕАЛЬНОГО ВХОДА В ОДИН КЛИК
+- Client ID приложения Tishora: задать переменную окружения TISHORA_SPOTIFY_CLIENT_ID при сборке Rust (cargo build --release) и Android (gradlew assembleRelease/assembleDebug). Без неё сборка просит Client ID как раньше.
+- В Spotify Developer Dashboard у этого приложения добавить Redirect URI http://127.0.0.1:47317/__tishora/spotify/callback (Android слушает первый свободный порт 47317..47356; для своего приложения при смене порта это нужно учитывать).
+- Тариф Spotify: Personal — встроенный Client ID работает для владельца (нужен Premium) и до 5 аккаунтов из User Management; для всех пользователей нужен Business-тариф (KYB). Это ограничение Spotify, кодом не обходится.
+
+ОБХОД СБОРКИ RUST НА ЭТОЙ МАШИНЕ (кириллица в пути ломает ld, GNU-тулчейн без cc1)
+- Скачан winlibs mingw: C:\Users\Валентина\AppData\Local\Temp\opencode\winlibs\mingw\mingw64\bin (gcc.exe, ar.exe).
+- Копия проекта и тулчейна на ASCII-пути: C:\tbuild\src (исходники rust), C:\tbuild\icon.ico, C:\tbuild\assets, C:\tbuild\rustup (toolchain + settings.toml с default_toolchain), C:\tbuild\cargo (registry).
+- Переменные для запуска: CARGO_HOME=C:\tbuild\cargo, RUSTUP_HOME=C:\tbuild\rustup, PATH=C:\tbuild\rustup\toolchains\stable-x86_64-pc-windows-gnu\bin;<winlibs bin>;..., CC_x86_64_pc_windows_gnu=<winlibs>\gcc.exe, AR_x86_64_pc_windows_gnu=<winlibs>\ar.exe, CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=<winlibs>\gcc.exe. Запуск: C:\tbuild\rustup\toolchains\stable-x86_64-pc-windows-gnu\bin\cargo.exe test в C:\tbuild\src.
+- После правок rust/src/* копировать их в C:\tbuild\src\src и перезапускать cargo test.
+
+Изменённые файлы (Spotify): rust/src/api.rs, rust/src/ui.rs, rust/src/wave.rs, rust/build.rs, android/app/build.gradle.kts, android/app/src/main/java/com/qpepmep/tishora/net/SpotifyApi.kt, net/SpotifyAuth.kt, AppViewModel.kt, playback/PlayerManager.kt, data/Models.kt, data/Wave.kt, ui/HomeScreen.kt, ui/AuthSheets.kt, ui/ServicesScreen.kt, ui/GateScreen.kt, ui/Sheets.kt, ui/SettingsScreen.kt, android/app/src/test/.../SpotifyApiTest.kt, SpotifyAuthTest.kt, ModelsTest.kt, WaveTest.kt, README.md, CHANGELOG.md, CHANGELOG.en.md, CONTINUE_WORK.txt.
+
+=== ЧИСТКА ПРЕДУПРЕЖДЕНИЙ И МЕЛКИЕ УЛУЧШЕНИЯ UI (28 декабря 2026) ===
+
+СДЕЛАНО
+1. rust/src/ui.rs: 49 float-литералов в контексте f32 получили суффикс _f32 (предупреждение future-incompatible float_literal_f32_fallback; в будущих версиях Rust оно станет ошибкой компиляции).
+2. Удалён мёртвый код без изменения поведения:
+   - api.rs: удалены неиспользуемые sha256_hex_bytes, spotify_search и yandex_search (их заменил каталоговый поиск *_catalog_search), поле seeds в YandexWaveSession, поле tag в UpdateInfo. vk_mix_selected_options теперь используется в vk_mix_merge_options (дублирование убрано, пустые id категорий и опций отфильтровываются); добавлен тест vk_mix_merge_skips_empty_category_and_option_ids.
+   - wave.rs: удалены неиспользуемые Mood::Romantic, MOODS, Mood::from_id/label/hint (пресеты волны используют WavePreset.label/hint; старый id «romantic» по-прежнему маппится в «auto»); filter_genre оставлен только для тестов (#[cfg(test)]); поле pool_size помечено cfg_attr(not(test), allow(dead_code)).
+   - store.rs: удалён неиспользуемый provider_tracks_from.
+   - theme.rs: удалён неиспользуемый theme_swatch.
+   - ui.rs: удалены неиспользуемые константы иконок (IC_CHEV_U, IC_MIC, IC_UPLOAD, IC_CLOCK, IC_CLOUD, IC_EDIT, IC_LIST) и варианты кнопок BK::Danger/BK::Yellow.
+   - player.rs: убрана неиспользуемая локальная переменная volume: громкость приходит в каждой команде Play, SetVolume применяется к текущему Sink. Поведение не изменилось.
+   - api.rs: убран лишний mut у add_playlist; ui.rs: убран лишний mut у vcfg и бессмысленная инструкция-выражение ScrollBarVisibility::AlwaysHidden.
+3. ui.rs — небольшие улучшения интерфейса:
+   - Поиск: у исполнителей, альбомов и плейлистов теперь показываются обложки (SearchEntity.cover раньше заполнялся API, но не отображался); без обложки рисуется буквенная плитка, как у треков.
+   - Настройки → Оформление: под переключателем Discord RPC показывается живой статус (Status::text_ru): «Подключено…» акцентом, ошибки красным, остальные состояния вторичным текстом.
+   - viewport_builder использует общую константу LOGO_APP вместо повторного include_bytes!("../../icon.png").
+
+ПРОВЕРЕНО (28.12.2026)
+- Rust 1.99.1 (stable-x86_64-pc-windows-msvc), каталог rust: cargo check и cargo check --tests — 0 предупреждений, 0 ошибок; cargo test — 55 тестов: 52 passed, 0 failed, 3 ignored (живые Discord-тесты).
+- Release-сборка: cargo build --release — успешно, 0 предупреждений; rust/target/release/Tishora.exe (9 585 664 байт, SHA256 FF3A55FDCBA9E71FE68A526989DC0C3CFBADE1D6DCBDCC54C849C69CD3C2B64D). Установленная копия и dist/ не заменялись, релиз не публиковался.
+- Android (код не менялся, повторный прогон): gradlew :app:testDebugUnitTest --offline — BUILD SUCCESSFUL; 7 наборов, 67 тестов, 0 failures/errors. Android SDK брался из %LOCALAPPDATA%\Android\Sdk (переменные ANDROID_HOME/ANDROID_SDK_ROOT задавались в сессии, local.properties не создавался).
+- Живые сервисы (VK, Яндекс Музыка, Spotify) и живой Discord не проверялись — нет доступа к аккаунтам/клиенту в этой сессии.
+
+Изменённые файлы: rust/src/ui.rs, rust/src/api.rs, rust/src/wave.rs, rust/src/player.rs, rust/src/store.rs, rust/src/theme.rs, CONTINUE_WORK.txt.
+
+=== ПОДСКАЗКИ ПОДКЛЮЧЕНИЯ SPOTIFY В ИНТЕРФЕЙСЕ (28 декабря 2026) ===
+
+ПРИЧИНА
+- В сборке без TISHORA_SPOTIFY_CLIENT_ID карточка Spotify показывала только общую фразу про Client ID и Redirect URI — непонятно, где создать приложение и что куда вставлять.
+
+СДЕЛАНО (rust/src/ui.rs, service_card → Spotify)
+- Для сборки без встроенного Client ID в карточке Spotify показывается пошаговая инструкция «Как подключить Spotify» (1. Developer Dashboard → Create app → Web API; 2. Settings → Redirect URIs; 3. Client ID → «Войти через Spotify»), кнопка «Открыть Developer Dashboard» и пояснение про тариф Personal (Premium владельца / User Management до 5 аккаунтов, иначе 403 на библиотеку, поиск и волну; играют 30-секундные превью).
+- В строке Redirect URI добавлена кнопка «Скопировать» (буфер обмена egui + тост). Кнопка «Войти через Spotify» в этом режиме перенесена под поля Client ID / Redirect URI.
+- Текст тоста при пустом Client ID теперь отсылает к шагам в карточке Spotify.
+
+ПРОВЕРЕНО
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 52 passed, 0 failed, 3 ignored.
+- cargo build --release: успешно, 0 предупреждений; rust/target/release/Tishora.exe (9 589 248 байт, SHA256 864871DDF67399C7A1A7F6AA95D2923C2624A986C0B26E6D142F7D18385BD738); запущен и отвечает. Установленная/скачанная копия (C:\Users\vaaaa\Downloads\Tishora.exe) не заменялась; реальный вход в Spotify не проверялся — нет аккаунта.
+
+=== SPOTIFY ПО ССЫЛКЕ — БЕЗ ВХОДА, CLIENT ID И PREMIUM (28 декабря 2026) ===
+
+ПРИЧИНА
+- Пользователь спросил, можно ли пользоваться Spotify в Tishora без Spotify Premium. Официальный Web API с 2026 года требует Premium у владельца приложения (тариф Personal) или Business-тариф с KYB, а обход правил Spotify кодом недопустим. Добавлен легальный режим «Spotify по ссылке»: публичная embed-страница open.spotify.com/embed/track/{id} отдаёт метаданные и 30-секундное превью без авторизации; полный трек открывается в Spotify (хватит бесплатного аккаунта).
+
+СДЕЛАНО
+- rust/src/api.rs:
+  - spotify_track_id_from_link — достаёт 22-символьный ID трека из https://open.spotify.com/track/…, /intl-xx/track/…, /embed/track/… (с ?si=…) и из URI spotify:track:…;
+  - spotify_embed_entity + parse_spotify_embed_track — разбирают __NEXT_DATA__ публичной embed-страницы: название, исполнителей (строка или массив), обложку наибольшего размера, длительность, год, audioPreview.url, external_url; playable = есть ли превью;
+  - spotify_embed_track — загрузка и разбор с понятными русскими ошибками (404 → «не нашёл трек», 5xx/сеть → проверить подключение);
+  - тесты: track_id_is_parsed_from_spotify_links_and_uris, embed_page_builds_track_without_login_or_web_api, embed_track_handles_artist_list_and_missing_preview и игнорируемый live_embed_track_fetches_public_preview_without_login (запускался вручную с --ignored — прошёл: Rick Astley «Never Gonna Give You Up», превью https://p.scdn.co/…; полученные вживую URL обложки и превью отвечают 200 image/jpeg и 200 audio/mpeg).
+- rust/src/store.rs: в Store добавлено поле spotify_links: Vec<Track> с #[serde(default)] (старые tishora.json загружаются без потерь); ссылки участвуют в all_tracks() и find_track() (ищутся первыми); тесты old_config_without_spotify_links_still_loads, spotify_links_are_found_by_id.
+- rust/src/ui.rs:
+  - Msg::SpotifyLink, поля spotify_link_input / spotify_link_loading, метод start_spotify_link; полученный трек сохраняется (дубликаты по id заменяются, новый в начало, не больше 30) и сразу играет 30-секундное превью через play_context; если превью нет — тост с подсказкой открыть трек в Spotify;
+  - cache_spotify_preview обновляет и spotify_links;
+  - в карточке Spotify (Настройки → Сервисы → Spotify) блок «Spotify по ссылке — без входа и Premium»: поле для ссылки, кнопка «Слушать превью», список сохранённых ссылок (обложка, название, исполнитель или «нет превью», клик — играть, стрелка — открыть в Spotify, крестик — удалить); пояснение в инструкции по подключению дополнено отсылкой к этому блоку;
+  - секция «Spotify по ссылке» на Главной (tile_row + «Добавить ссылку» → настройки) и в Библиотеке → Обзор (track_list + «Добавить ссылку Spotify»);
+  - экран подключения (gate) и пустое состояние Библиотеки учитывают сохранённые ссылки; подпись блока сервисов на Главной не говорит «плеер откроется», если треки уже есть; fingerprint offline-волны включает spotify_links.
+- README.md: в раздел Spotify добавлен пункт «Spotify по ссылке» (как пользоваться, лимит 30 ссылок, бесплатный аккаунт для полного трека).
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests --message-format=json: 0 предупреждений, 0 ошибок.
+- cargo test: 61 тест — 57 passed, 0 failed, 4 ignored (3 живых Discord + живой Spotify-embed). Живой Spotify-тест отдельно: `cargo test live_embed_track_fetches_public_preview_without_login -- --ignored` — 1 passed.
+- cargo build --release: успешно, 0 предупреждений; rust/target/release/Tishora.exe (9 623 040 байт, SHA256 43915FB41CB719CEE09131D10BA3C3CB22E5D3407CDB537E0D99A7C812B1C686), запущен и отвечает (PID 11216). Старый экземпляр из rust/target/release был остановлен перед сборкой; C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.
+- Не проверялось: интерактивные клики в GUI и воспроизведение звука в самом приложении, вход в реальный аккаунт Spotify (нет Premium/аккаунта), Android-сборка (код Android не менялся).
+
+Изменённые файлы: rust/src/api.rs, rust/src/store.rs, rust/src/ui.rs, README.md, CONTINUE_WORK.txt.
+
+=== ЗНАЧОК «МОЕЙ ВОЛНЫ» — СТЕКЛЯННАЯ ПЛИТКА ВМЕСТО СИНЕГО КВАДРАТА (28 декабря 2026) — ОТМЕНЕНО, СМ. НИЖЕ ===
+
+ПОПРАВКА: этот вариант (тёмная стеклянная плитка с фиолетово-голубым оттенком) пользователь отклонил — на скриншоте плитка всё ещё читалась как сине-фиолетовый квадрат. Итоговое решение — ниже, в блоке «ЗНАЧОК „МОЕЙ ВОЛНЫ“ — ТОЛЬКО ПОЛОСКИ ЭКВАЛАЙЗЕРА».
+
+ПРИЧИНА
+- В шапке карточки «Моя волна» (rust/src/ui.rs, home_wave) значок рисовался сплошной заливкой p.rect_filled(badge, 13, badge_fill), где badge_fill = mix(glow_a, glow_c, 0.5) — яркий сине-фиолетовый квадрат 42×42, выбивавшийся из спокойного стеклянного стиля карточки.
+
+СДЕЛАНО (rust/src/ui.rs, home_wave → «Шапка»)
+- Значок теперь — полупрозрачная тёмная стеклянная плитка в тон лентам: заливка alpha(mix(pal.surface2, badge_tint, 0.32), 0.92) в тёмных темах и 0.20-подмес в светлых, тонкая грань mix(pal.border, mix(badge_tint, pal.text, 0.30), 0.55), сохранено мягкое внешнее свечение (чуть приглушено, 0.42).
+- Полоски эквалайзера перекрашены в mix(badge_tint, pal.text, 0.62) — светлые, читаемые на плитке во всех темах (раньше был theme::readable_on сплошной заливки).
+- Рядом со «Спокойной ночью» в списке — обычные обложки треков (в текущем запуске видны реальные обложки строк), отдельная правка не потребовалась.
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests --message-format=json: 0 предупреждений, 0 ошибок.
+- cargo test: 61 тест — 57 passed, 0 failed, 4 ignored.
+- cargo build --release: успешно, 0 предупреждений; rust/target/release/Tishora.exe (9 623 552 байт, SHA256 14A3DAAC65AB68284AA5624D509E5BA6270295F5BF313665EC8CFA6405E24478), запущен и отвечает (PID 27928). Снимок окна (PrintWindow): значок волны — тёмная стеклянная плитка с фиолетово-голубым оттенком и светлыми полосками эквалайзера, сплошного синего квадрата нет. C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.
+- Не проверялось: остальные 7 тем визуально в запущенном окне (цвета считаются от палитры pal.dark/pal.border/pal.text, логика та же).
+
+Изменённые файлы: rust/src/ui.rs, CONTINUE_WORK.txt.
+
+=== ЗНАЧОК «МОЕЙ ВОЛНЫ» — ТОЛЬКО ПОЛОСКИ ЭКВАЛАЙЗЕРА (28 декабря 2026) ===
+
+ПРИЧИНА
+- Предыдущая «стеклянная плитка» всё ещё тонировалась в indigo (accent темы minimal 0x4d5cc7 + волновое свечение) и на скриншоте пользователя читалась как тот же синий квадрат.
+
+СДЕЛАНО (rust/src/ui.rs, home_wave → «Шапка»)
+- Убраны плитка 42×42, её заливка, грань и внешнее цветное свечение. На их месте только анимированные полоски эквалайзера draw_eq_bars(&p, pos2(x0 + 21.0, y0 + 25.0), time, true, pal.text, 22.0, 18.0) цветом текста темы.
+- Заголовок «Моя волна» / «ВК Микс» / «Волна Spotify» сдвинут влево: tx = x0 + 44.0 (было 54.0), hint_max уменьшен соответственно (44.0).
+
+ПРОВЕРЕНО
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 61 тест — 57 passed, 0 failed, 4 ignored; cargo build --release: успешно, 0 предупреждений.
+- rust/target/release/Tishora.exe: 9 622 528 байт, SHA256 B5BDE32C6D23084225BFC1AC84441FA31CEA19DA062AE64EB3A941EA3D8C016D. Снимок окна: у «Моей волны» нет плитки/квадрата, только полоски эквалайзера цветом текста.
+- C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.
+
+=== РЕЛИЗ 0.2.2: SPOTIFY-ВОЛНА, ПЛЕЕР ПО ССЫЛКЕ И ЧИСТЫЙ ИНТЕРФЕЙС (28 декабря 2026) ===
+
+ПРИЧИНА
+- Пользователь попросил выложить накопленные изменения в GitHub-репозиторий qpepmep/Tishora как выпуск v0.2.2.
+
+ЧТО ВОШЛО В 0.2.2 (относительно v0.2.1)
+- Spotify: «Волна Spotify», вход со встроенным Client ID (TISHORA_SPOTIFY_CLIENT_ID; в этой сборке переменная не задана, поэтому в exe работают пошаговая инструкция и свой Client ID), API 2026 (плейлисты /playlists/{id}/items, поиск страницами по 10, ленивые превью из embed-страницы), понятные ошибки; «Spotify по ссылке» без входа и Premium (Rust, до 30 ссылок, spotify_links в store.rs).
+- Интерфейс: обложки в результатах поиска, живой статус Discord RPC в настройках, значок «Моей волны» без цветной плитки (только полоски эквалайзера), пошаговая карточка подключения Spotify с кнопкой копирования Redirect URI.
+- Чистка: 0 предупреждений компилятора (было 73), удалён неиспользуемый код.
+- Android-исходники: те же Spotify-изменения (волна, превью, Client ID); версия Android остаётся 0.2.0, к релизу приложен APK 0.2.0 из v0.2.1.
+- Версии и документация: rust/Cargo.toml, rust/Cargo.lock, rust/src/store.rs (APP_VERSION), rust/src/main.rs, rust/src/ui.rs (CHANGELOG), CHANGELOG.md, CHANGELOG.en.md, README.md, docs/releases.json, docs/js/releases-data.js, docs/index.html — 0.2.2.
+
+ПРОВЕРЕНО (28.12.2026)
+- Rust: cargo check --tests --message-format=json — 0 предупреждений, 0 ошибок; cargo test — 61 тест: 57 passed, 0 failed, 4 ignored; cargo build --release — успешно, 0 предупреждений.
+- rust/target/release/Tishora.exe: 9 626 624 байт, SHA256 6F32FA84CC11E8640DE8B7CF372FFDA82FBA40A0CF608E43B430C818537BB48D, FileVersion/ProductVersion 0.2.2. Запущен (PID 22968), отвечает; снимок окна показывает «v0.2.2» в шапке, вкладку «Spotify · Волна» и значок «Моей волны» без плитки.
+- Android: gradlew :app:testDebugUnitTest --offline (ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk) — BUILD SUCCESSFUL, задачи up-to-date; 7 наборов, 67 тестов, 0 failures/errors. APK не пересобирался.
+- Живые аккаунты VK / Яндекс Музыки / Spotify и воспроизведение звука не проверялись.
+- Замечено при запуске: поверх списка треков на несколько секунд появляется тост «Spotify: HTTP 410: …»; причина не исследовалась.
+
+ПУБЛИКАЦИЯ
+- Ветка main репозитория qpepmep/Tishora: коммит «Release Tishora 0.2.2: Spotify Wave, link playback and cleaner UI», релиз v0.2.2 (latest) с ассетами Tishora.exe (9 626 624 байт, SHA256 6F32FA84CC11E8640DE8B7CF372FFDA82FBA40A0CF608E43B430C818537BB48D) и Tishora-android.apk (0.2.0, 26 775 217 байт).
+- GitHub Pages (docs/): сайт обновлён до 0.2.2.
+- C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.

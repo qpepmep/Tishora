@@ -171,6 +171,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val vkGenreRemainder: MutableList<Track> = ArrayList()
     private val rotorSeen: MutableSet<String> = HashSet()
     private val rotorBatches: MutableMap<String, String> = HashMap()
+    private val spotifyWaveSeen: MutableSet<String> = HashSet()
+    private var spotifyWaveExhausted: Boolean = false
     private var waveQueueActive: Boolean = false
     private var lastWaveFetchIndex: Int = -1
     private var waveFetchJob: Job? = null
@@ -521,16 +523,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun persistSpotify(cfg: SpotifyCfg) {
         repo.update { s ->
             val cur = s.providers.spotify
-            if (cur.accessToken == cfg.accessToken && cur.refreshToken == cfg.refreshToken && cur.expiresAt == cfg.expiresAt) {
+            val clientId = cfg.clientId.ifEmpty { cur.clientId }
+            val scope = cfg.scope.ifEmpty { cur.scope }
+            if (cur.accessToken == cfg.accessToken && cur.refreshToken == cfg.refreshToken &&
+                cur.expiresAt == cfg.expiresAt && cur.clientId == clientId && cur.scope == scope
+            ) {
                 s
             } else {
                 s.copy(
                     providers = s.providers.copy(
                         spotify = cur.copy(
-                            clientId = cfg.clientId.ifEmpty { cur.clientId },
+                            clientId = clientId,
                             accessToken = cfg.accessToken,
                             refreshToken = cfg.refreshToken,
                             expiresAt = cfg.expiresAt,
+                            scope = scope,
                         ),
                     ),
                 )
@@ -647,8 +654,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun startSpotifyAuth(clientId: String) {
         spotifyAuthJob?.cancel()
         val id = clientId.trim()
-        if (id.isEmpty()) {
-            _spotifyAuth.value = SpotifyAuthUi(error = "Укажите Client ID приложения Spotify из Developer Dashboard.")
+        // Пустой Client ID допустим, если сборка несёт встроенный Client ID Tishora.
+        if (SpotifyApi.effectiveClientId(id).isEmpty()) {
+            _spotifyAuth.value = SpotifyAuthUi(
+                error = "Укажите Client ID приложения Spotify (расширенные настройки) — или используйте сборку со встроенным Client ID.",
+            )
             return
         }
         setSpotifyClientId(id)
@@ -731,6 +741,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         vkWaveGenreMode = false
         vkChartOffset = 0
         vkGenreRemainder.clear()
+        spotifyWaveSeen.clear()
+        spotifyWaveExhausted = false
         rotorSeen.clear()
         rotorBatches.clear()
         waveQueueActive = false
@@ -956,6 +968,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
+                "spotify" -> {
+                    if (snapshot.providers.spotify.isConnected) {
+                        val cfg = snapshot.providers.spotify.copy()
+                        val seeds = spotifyWaveSeeds(snapshot)
+                        try {
+                            val tracks = withContext(Dispatchers.IO) { SpotifyApi.wave(cfg, seeds) }
+                            if (generation != waveGeneration) return@launch
+                            if (tracks.isEmpty()) {
+                                remoteError = "Spotify не вернул треки для волны. Послушайте и сохраните несколько треков в Spotify и попробуйте снова."
+                            } else {
+                                spotifyWaveSeen.clear()
+                                spotifyWaveSeen.addAll(tracks.map { it.id })
+                                spotifyWaveExhausted = false
+                                remoteTracks = tracks
+                                remoteProvider = "spotify"
+                                remotePoolSize = tracks.size
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            remoteError = e.message?.takeIf { it.isNotBlank() } ?: "Волна Spotify недоступна"
+                        } finally {
+                            persistSpotify(cfg)
+                        }
+                    }
+                }
                 else -> {}
             }
             if (generation != waveGeneration) return@launch
@@ -992,6 +1030,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val notice = when {
                 remoteError != null && local.tracks.isNotEmpty() -> when (provider) {
                     "vk" -> "ВК Микс сейчас недоступен, поэтому собрана локальная подборка. $remoteError"
+                    "spotify" -> "Волна Spotify сейчас недоступна, поэтому собрана локальная подборка. $remoteError"
                     else -> "Яндекс Rotor сейчас недоступен, поэтому собрана локальная подборка. $remoteError"
                 }
                 else -> null
@@ -999,7 +1038,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val error = when {
                 remoteError != null && local.tracks.isEmpty() -> remoteError
                 local.tracks.isEmpty() ->
-                    "Пока не из чего собрать волну. Подключите Яндекс Музыку или VK Музыку, поставьте лайки или добавьте локальные файлы."
+                    "Пока не из чего собрать волну. Подключите Яндекс Музыку, VK Музыку или Spotify, поставьте лайки или добавьте локальные файлы."
                 else -> null
             }
             _wave.value = WaveUiState(
@@ -1100,7 +1139,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _wave.value
         if (cur.refreshing || cur.loading) return
         val queue = st.queue
-        val isWaveQueue = queue.isNotEmpty() && queue.all { it.id in rotorSeen || it.id in vkMixSeen }
+        val isWaveQueue = queue.isNotEmpty() &&
+            queue.all { it.id in rotorSeen || it.id in vkMixSeen || it.id in spotifyWaveSeen }
         if (!isWaveQueue) {
             waveQueueActive = false
             lastWaveFetchIndex = -1
@@ -1125,6 +1165,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         when (cur.source) {
             "yandex" -> fetchMoreRotor()
             "vk" -> fetchMoreVk()
+            "spotify" -> fetchMoreSpotify()
+        }
+    }
+
+    /** Сиды для «Волны Spotify»: недавние треки Spotify из истории Tishora и запас из библиотеки. */
+    private fun spotifyWaveSeeds(store: Store): List<String> {
+        val seeds = ArrayList<String>()
+        for (id in store.state.history) {
+            if (id.startsWith("spotify:") && id !in seeds && seeds.size < 10) seeds.add(id)
+        }
+        if (seeds.size < 5) {
+            for (t in store.providers.spotifyLib.tracks) {
+                if (seeds.size >= 5) break
+                if (t.id !in seeds) seeds.add(t.id)
+            }
+        }
+        return seeds
+    }
+
+    /** Догрузка следующей порции «Волны Spotify» в конец текущей очереди. */
+    private fun fetchMoreSpotify() {
+        if (spotifyWaveExhausted) return
+        val snapshot = repo.store.value
+        if (!snapshot.providers.spotify.isConnected) return
+        val cfg = snapshot.providers.spotify.copy()
+        val seeds = spotifyWaveSeeds(snapshot)
+        val generation = waveGeneration
+        waveFetchJob = viewModelScope.launch {
+            val result: Result<List<Track>> = withContext(Dispatchers.IO) {
+                try {
+                    Result.success(SpotifyApi.wave(cfg, seeds))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+            persistSpotify(cfg)
+            if (generation != waveGeneration) return@launch
+            val tracks = result.getOrNull() ?: return@launch
+            val added = tracks.filter { spotifyWaveSeen.add(it.id) }
+            if (added.isEmpty()) {
+                // Spotify уже не даёт новых треков — больше не дёргаем его в этой волне.
+                spotifyWaveExhausted = true
+                return@launch
+            }
+            _wave.update { w ->
+                if (w.provider == "spotify" && w.source == "spotify") {
+                    w.copy(tracks = w.tracks + added, poolSize = maxOf(w.poolSize, w.tracks.size + added.size))
+                } else w
+            }
+            if (waveQueueActive && _wave.value.provider == "spotify" && _wave.value.source == "spotify") {
+                player.appendToQueue(added)
+            }
         }
     }
 

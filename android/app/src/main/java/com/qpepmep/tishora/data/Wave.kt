@@ -537,9 +537,14 @@ private class Taste(
     }
 }
 
-/** Можно ли включить трек в локальную волну (у Spotify без превью и локальных файлов без пути нет). */
+/**
+ * Можно ли включить трек в локальную волну. Spotify больше не отдаёт preview_url
+ * в Web API, а 30-секундное превью Tishora достаёт лениво при воспроизведении,
+ * поэтому трек Spotify считается доступным, если Spotify не пометил его недоступным.
+ * Локальные файлы — только с путём.
+ */
 private fun wavePlayable(t: Track): Boolean = when (t.provider) {
-    "spotify" -> !t.src.isNullOrBlank()
+    "spotify" -> t.playable != false
     "local" -> !t.path.isNullOrBlank()
     "yandex", "vk" -> t.playable != false
     else -> t.playable != false

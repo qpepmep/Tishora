@@ -43,6 +43,7 @@ import com.qpepmep.tishora.AppViewModel
 import com.qpepmep.tishora.R
 import com.qpepmep.tishora.data.APP_VERSION
 import com.qpepmep.tishora.data.connectedIds
+import com.qpepmep.tishora.net.SpotifyApi
 
 data class ProviderInfo(
     val id: String,
@@ -70,8 +71,12 @@ val PROVIDERS: List<ProviderInfo> = listOf(
     ProviderInfo(
         id = "spotify",
         name = "Spotify",
-        tag = "Client ID + PKCE · превью 30 сек",
-        description = "Личное приложение Spotify: укажите Client ID из Developer Dashboard и войдите в браузере. Играют 30-секундные превью.",
+        tag = "Вход в один клик · волна и превью 30 сек",
+        description = if (SpotifyApi.hasBuiltinClient()) {
+            "Войдите через Spotify в один клик: библиотека, плейлисты, поиск, 30-секундные превью и отдельная «Волна Spotify». Полные треки открываются в Spotify."
+        } else {
+            "Личное приложение Spotify: укажите Client ID из Developer Dashboard и войдите в браузере. Доступны библиотека, плейлисты, поиск, превью и «Волна Spotify»."
+        },
         action = "Войти через Spotify",
     ),
 )

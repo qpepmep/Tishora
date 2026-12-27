@@ -193,6 +193,7 @@ pub fn genre_matches(track: &Track, genre_id: &str) -> bool {
     }
 }
 
+#[cfg(test)]
 pub fn filter_genre(tracks: &[Track], genre_id: &str) -> Vec<Track> {
     tracks
         .iter()
@@ -250,20 +251,8 @@ pub enum Mood {
     Energetic,
     Sleep,
     Drive,
-    Romantic,
     Focus,
 }
-
-pub const MOODS: [Mood; 8] = [
-    Mood::Calm,
-    Mood::Sad,
-    Mood::Happy,
-    Mood::Energetic,
-    Mood::Sleep,
-    Mood::Drive,
-    Mood::Romantic,
-    Mood::Focus,
-];
 
 impl Mood {
     pub fn id(self) -> &'static str {
@@ -274,38 +263,7 @@ impl Mood {
             Mood::Energetic => "energetic",
             Mood::Sleep => "sleep",
             Mood::Drive => "drive",
-            Mood::Romantic => "romantic",
             Mood::Focus => "focus",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Mood {
-        MOODS.iter().copied().find(|m| m.id() == id).unwrap_or(Mood::Calm)
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mood::Calm => "Спокойная",
-            Mood::Sad => "Грустная",
-            Mood::Happy => "Весёлая",
-            Mood::Energetic => "Бодрая",
-            Mood::Sleep => "Для сна",
-            Mood::Drive => "В дорогу",
-            Mood::Romantic => "Романтичная",
-            Mood::Focus => "Фокус",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            Mood::Calm => "Мягкие и неспешные треки для тихого вечера",
-            Mood::Sad => "Треки для тихой грусти и размышлений",
-            Mood::Happy => "Светлые и тёплые мелодии, которые поднимают настроение",
-            Mood::Energetic => "Драйв, ритм и максимум энергии",
-            Mood::Sleep => "Тихие, ровные и спокойные треки для сна",
-            Mood::Drive => "Ритмичная музыка для дороги и поездок",
-            Mood::Romantic => "Нежные мелодии о любви и близости",
-            Mood::Focus => "Фоновая музыка для работы, учёбы и концентрации",
         }
     }
 
@@ -360,14 +318,6 @@ impl Mood {
                 "miles", "километр", "route", "маршрут", "beats", "ритм", "мотор", "engine",
                 "фара", "lights", "неон", "neon", "speedway", "гонк", "race", "перегон",
             ],
-            Mood::Romantic => &[
-                "любов", "любл", "любим", "сердц", "сердце", "поцел", "нежн", "романт", "свидан",
-                "вдвоем", "вдвоём", "ты и я", "love", "romance", "romantic", "heart", "kiss",
-                "darling", "baby", "honey", "rose", "роза", "цвет", "луна", "moon", "звезд",
-                "звёзд", "вечер", "slow", "медлен", "танго", "tango", "вальс", "waltz", "soul",
-                "соул", "r&b", "rnb", "sexy", "sweet", "мил", "дорог", "обним", "together",
-                "вместе", "свидание", "флирт", "шёпот", "шепот", "рука", "глаз", "взгляд",
-            ],
             Mood::Focus => &[
                 "фокус", "focus", "концентрац", "работа", "work", "study", "учеб", "читат",
                 "код", "coding", "office", "офис", "утр", "morning", "кофе", "coffee", "lo-fi",
@@ -419,13 +369,6 @@ impl Mood {
             (Mood::Drive, "рэп и хип-хоп") => 0.7,
             (Mood::Drive, "инди и фолк") => 0.5,
             (Mood::Drive, "латина") => 0.3,
-            (Mood::Romantic, "джаз и соул") => 0.9,
-            (Mood::Romantic, "поп") => 0.8,
-            (Mood::Romantic, "инди и фолк") => 0.7,
-            (Mood::Romantic, "классика") => 0.5,
-            (Mood::Romantic, "латина") => 0.6,
-            (Mood::Romantic, "электроника") => 0.4,
-            (Mood::Romantic, "рок") => 0.25,
             (Mood::Focus, "электроника") => 1.0,
             (Mood::Focus, "классика") => 0.9,
             (Mood::Focus, "джаз и соул") => 0.6,
@@ -768,12 +711,14 @@ impl Taste {
     }
 }
 
-/// Можно ли включить трек в локальную волну (у Spotify без превью и локальных файлов без пути нет).
+/// Можно ли включить трек в локальную волну. Spotify больше не отдаёт preview_url
+/// в Web API, а 30-секундное превью Tishora получает лениво при воспроизведении,
+/// поэтому трек Spotify считается доступным, если Spotify явно не пометил его
+/// недоступным. Локальные файлы — только с путём.
 fn wave_playable(t: &Track) -> bool {
     match t.provider.as_str() {
-        "spotify" => t.src.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false),
+        "spotify" => t.playable != Some(false),
         "local" => t.path.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false),
-        "yandex" | "vk" => t.playable != Some(false),
         _ => t.playable != Some(false),
     }
 }
@@ -806,7 +751,8 @@ pub struct WaveResult {
     pub tracks: Vec<Track>,
     /// Жанры, чаще всего встречающиеся в подобранных треках: (название, число треков).
     pub genres: Vec<(String, usize)>,
-    /// Размер пула, из которого собиралась локальная волна.
+    /// Размер пула, из которого собиралась локальная волна (диагностика и тесты).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub pool_size: usize,
     pub library_size: usize,
 }
@@ -1226,6 +1172,19 @@ mod tests {
         let w = build_wave(&st, &settings("sad", "", "", 3), &[]);
         assert_eq!(w.tracks.len(), 1);
         assert_eq!(w.tracks[0].id, "y");
+    }
+
+    #[test]
+    fn spotify_track_without_src_is_kept_for_lazy_preview() {
+        // Трек Spotify без src (preview_url больше не приходит из Web API),
+        // но не помеченный недоступным, попадает в волну — превью найдётся при проигрывании.
+        let mut lazy = tr("sp-lazy", "Грустный дождь", "Осень", "Тишина", "spotify");
+        lazy.src = None;
+        lazy.playable = Some(true);
+        let st = store_with(vec![lazy], &[]);
+        let w = build_wave(&st, &settings("sad", "", "", 1), &[]);
+        assert_eq!(w.tracks.len(), 1);
+        assert_eq!(w.tracks[0].id, "sp-lazy");
     }
 
     #[test]

@@ -48,6 +48,8 @@ class SpotifyAuthTest {
         assertTrue(url.contains("code_challenge=challenge_value"))
         assertTrue(url.contains("state=state_value"))
         assertTrue(url.contains("scope=user-read-private"))
+        assertTrue(url.contains("user-top-read"))
+        assertTrue(url.contains("user-read-recently-played"))
     }
 
     @Test

@@ -321,12 +321,6 @@ pub fn palette(name: &str) -> Palette {
     }
 }
 
-/// Цвета для точек выбора темы: (основной акцент, второй акцент, фон).
-pub fn theme_swatch(name: &str) -> (Color32, Color32, Color32) {
-    let p = palette(name);
-    (p.accent, p.accent2, p.bg)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

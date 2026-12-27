@@ -804,6 +804,10 @@ fn format_rotor_timestamp(ms: u64) -> String {
     )
 }
 
+/// Идентификаторы миксов VK: «Для вас» и «Мои треки».
+pub const VK_MIX_FOR_YOU: &str = "common";
+pub const VK_MIX_MY_MUSIC: &str = "my_music";
+
 /// Рекомендации VK Audio; API может запрещать метод отдельным типам токена.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct VkMixOption {
@@ -842,6 +846,56 @@ pub fn vk_mix_selected_options(categories: &[VkMixCategory]) -> VkMixOptions {
         .collect()
 }
 
+/// Смешивает сохранённый выбор пользователя с категориями, которые вернул VK.
+/// Так же, как в VK Музыке: выбор хранится только для непустых категорий, а
+/// пустая или отсутствующая категория означает «без предпочтения» — тогда
+/// подставляется выбор VK по умолчанию. Устаревшие опции отбрасываются,
+/// а новые категории получают значения VK.
+pub fn vk_mix_merge_options(categories: &[VkMixCategory], saved: &VkMixOptions) -> VkMixOptions {
+    let mut out = VkMixOptions::new();
+    for category in categories {
+        if category.id.is_empty() {
+            continue;
+        }
+        let kept: Vec<String> = match saved.get(&category.id) {
+            Some(existing) => category
+                .options
+                .iter()
+                .filter(|option| !option.id.is_empty() && existing.iter().any(|id| id == &option.id))
+                .map(|option| option.id.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        if !kept.is_empty() {
+            out.insert(category.id.clone(), kept);
+            continue;
+        }
+        let defaults: Vec<String> = category
+            .options
+            .iter()
+            .filter(|option| option.selected && !option.id.is_empty())
+            .map(|option| option.id.clone())
+            .collect();
+        if !defaults.is_empty() {
+            out.insert(category.id.clone(), defaults);
+        }
+    }
+    out
+}
+
+/// JSON для параметра `options` метода audio.getStreamMixAudios.
+/// Пустые категории не отправляются, ключи отсортированы для стабильности.
+pub fn vk_mix_payload(options: &VkMixOptions) -> Option<String> {
+    let sorted: std::collections::BTreeMap<&String, &Vec<String>> = options
+        .iter()
+        .filter(|(key, values)| !key.is_empty() && !values.is_empty())
+        .collect();
+    if sorted.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&sorted).ok()
+}
+
 fn vk_api_post(
     agent: &ureq::Agent,
     token: &str,
@@ -873,9 +927,11 @@ fn vk_api_post(
         let code = err.get("error_code").and_then(Value::as_i64).unwrap_or_default();
         let message = field(err, "error_msg");
         return Err(match code {
+            3 => "VK не поддерживает VK Микс для этого токена. Получите новый токен VK Музыки и повторите.".into(),
             5 => "Токен VK не подошёл или истёк. Получите новый токен и вставьте его в карточку VK Музыки.".into(),
             6 => "Слишком много запросов к VK. Подождите минуту и повторите.".into(),
             15 => "VK отказал в доступе к VK Миксу для этого токена.".into(),
+            18 => "Страница VK Микса удалена или недоступна для этого аккаунта.".into(),
             _ => format!("VK API: {}", if message.is_empty() { format!("ошибка {}", code) } else { message }),
         });
     }
@@ -906,45 +962,36 @@ pub fn vk_mix_settings(cfg: &VkCfg, device_id: &str, mix_id: &str) -> Result<Vec
         .collect()
 }
 
+/// Запрашивает партию потока VK Микса. `append = false` запускает поток заново
+/// с переданными настройками, `append = true` продолжает уже запущенный поток.
+/// Возвращает все треки партии без локальной жанровой фильтрации: поток — единая
+/// лента рекомендаций, и терять из неё треки нельзя.
 pub fn vk_mix_tracks(
     cfg: &VkCfg,
     mix_id: &str,
     device_id: &str,
     append: bool,
     options: &VkMixOptions,
-    genre_id: &str,
 ) -> Result<Vec<Track>, String> {
     let ag = agent(20);
     let token = parse_vk_token(&cfg.token);
-    let mut use_append = append;
-    for _ in 0..6 {
-        let mut params = vec![
-            ("mix_id", mix_id.to_string()),
-            ("append", if use_append { "1" } else { "0" }.to_string()),
-            ("count", "50".to_string()),
-            ("device_id", device_id.to_string()),
-        ];
-        if !options.is_empty() {
-            params.push(("options", serde_json::to_string(options).unwrap_or_default()));
-        }
-        let response = vk_api_post(&ag, &token, "audio.getStreamMixAudios", &params)?;
-        let raw_tracks = vk_pick_items(&response);
-        if raw_tracks.is_empty() {
-            return Ok(Vec::new());
-        }
-        let tracks: Vec<Track> = raw_tracks.iter().filter_map(map_vk_track).collect();
-        let filtered = crate::wave::filter_genre(&tracks, genre_id);
-        if !filtered.is_empty() {
-            return Ok(filtered);
-        }
-        // The VK Mix is a stream: append the next portion until the selected
-        // local genre has something to play, without resetting the stream.
-        use_append = true;
+    let mut params = vec![
+        ("mix_id", mix_id.to_string()),
+        ("append", if append { "1" } else { "0" }.to_string()),
+        ("count", "50".to_string()),
+        ("device_id", device_id.to_string()),
+    ];
+    if let Some(payload) = vk_mix_payload(options) {
+        params.push(("options", payload));
     }
-    Err(format!(
-        "Не нашёл треки жанра «{}» в нескольких партиях ВК Микса. Выберите другой жанр.",
-        crate::wave::genre(genre_id).label
-    ))
+    let response = vk_api_post(&ag, &token, "audio.getStreamMixAudios", &params)?;
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<Track> = vk_pick_items(&response)
+        .iter()
+        .filter_map(map_vk_track)
+        .filter(|track| seen.insert(track.id.clone()))
+        .collect();
+    Ok(tracks)
 }
 
 /// Spotify Recommendations API, seeded by liked/recent tracks known to this profile.
@@ -1526,7 +1573,10 @@ mod rotor_tests {
 
 #[cfg(test)]
 mod vk_token_tests {
-    use super::{parse_vk_token, vk_mix_selected_options, VkMixCategory, VK_AUTH_URL};
+    use super::{
+        parse_vk_token, vk_mix_merge_options, vk_mix_payload, vk_mix_selected_options, VkMixCategory,
+        VkMixOptions, VK_AUTH_URL, VK_MIX_FOR_YOU, VK_MIX_MY_MUSIC,
+    };
 
     #[test]
     fn vk_authorization_uses_current_vk_ru_oauth_domain() {
@@ -1573,6 +1623,77 @@ mod vk_token_tests {
         let selected = vk_mix_selected_options(&categories);
         assert_eq!(selected.get("vibes").unwrap(), &vec!["happy".to_string()]);
         assert_eq!(selected.get("langs").unwrap(), &vec!["ru".to_string()]);
+    }
+
+    #[test]
+    fn vk_mix_ids_match_stream_api() {
+        assert_eq!(VK_MIX_FOR_YOU, "common");
+        assert_eq!(VK_MIX_MY_MUSIC, "my_music");
+    }
+
+    fn sample_vk_categories() -> Vec<VkMixCategory> {
+        serde_json::from_value(serde_json::json!([
+            {
+                "id": "vibes",
+                "title": "Настроение",
+                "options": [
+                    {"id": "happy", "title": "Радостно", "selected": true},
+                    {"id": "calm", "title": "Спокойно", "selected": false},
+                    {"id": "dreamy", "title": "Мечтательно", "selected": true}
+                ]
+            },
+            {
+                "id": "langs",
+                "title": "Язык",
+                "options": [
+                    {"id": "ru", "title": "Русский", "selected": true},
+                    {"id": "en", "title": "Английский", "selected": false}
+                ]
+            }
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn vk_mix_merge_keeps_saved_choice_and_fills_new_categories() {
+        let categories = sample_vk_categories();
+        let mut saved = VkMixOptions::new();
+        saved.insert("vibes".into(), vec!["calm".into(), "gone".into()]);
+        let merged = vk_mix_merge_options(&categories, &saved);
+        // Пользовательский выбор сохраняется, устаревшие опции отбрасываются.
+        assert_eq!(merged.get("vibes").unwrap(), &vec!["calm".to_string()]);
+        // Категория без сохранённого выбора получает значения VK по умолчанию.
+        assert_eq!(merged.get("langs").unwrap(), &vec!["ru".to_string()]);
+    }
+
+    #[test]
+    fn vk_mix_merge_falls_back_to_vk_defaults_for_cleared_category() {
+        let categories = sample_vk_categories();
+        let mut saved = VkMixOptions::new();
+        saved.insert("vibes".into(), vec![]);
+        saved.insert("removed_category".into(), vec!["x".into()]);
+        let merged = vk_mix_merge_options(&categories, &saved);
+        // Пустой список — «без предпочтения»: VK применит свой выбор по умолчанию,
+        // и панель должна показывать именно его, а не пустоту.
+        assert_eq!(merged.get("vibes").unwrap(), &vec!["happy".to_string(), "dreamy".to_string()]);
+        assert!(!merged.contains_key("removed_category"));
+        assert_eq!(merged.get("langs").unwrap(), &vec!["ru".to_string()]);
+    }
+
+    #[test]
+    fn vk_mix_payload_omits_empty_categories_and_sorts_keys() {
+        let mut options = VkMixOptions::new();
+        options.insert("vibes".into(), vec!["calm".into(), "dreamy".into()]);
+        options.insert("empty".into(), vec![]);
+        options.insert("langs".into(), vec!["ru".into()]);
+        assert_eq!(
+            vk_mix_payload(&options).as_deref(),
+            Some(r#"{"langs":["ru"],"vibes":["calm","dreamy"]}"#)
+        );
+        assert_eq!(vk_mix_payload(&VkMixOptions::new()), None);
+        let mut only_empty = VkMixOptions::new();
+        only_empty.insert("vibes".into(), vec![]);
+        assert_eq!(vk_mix_payload(&only_empty), None);
     }
 }
 

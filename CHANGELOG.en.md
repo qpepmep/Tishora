@@ -1,8 +1,20 @@
 # Tishora Changelog
 
-Every Tishora release, from the first one to the current one. The current version is **0.2.0**: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
+Every Tishora release, from the first one to the current one. The current version is **0.2.1** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
 
 [← README (English)](README.en.md) · [Русская версия](CHANGELOG.md)
+
+## 0.2.1 — A new look for the Windows app
+
+**December 27, 2026.** The Windows version of Tishora gets a major visual refresh: a calm minimalist interface with smooth animations, an updated My Wave with background glow, a separate wave and VK Mix settings window, a custom window background and a new frame-less logo. Android stays at 0.2.0.
+
+- **New interface:** a calm minimalist style, smooth animations, a four-item main menu (Home, My Wave, Search, Library) and tabbed Settings (Appearance, Integrations, Updates, About).
+- **My Wave:** an updated card with soft background glow and ribbons; wave settings now open in a separate window above the app and close with the X button, a click outside or Esc.
+- **VK Mix:** pick the mix (“For you” or “My music”), tune categories and genre right in the settings window, and use “Another wave”; your choices are saved.
+- **Custom window background:** PNG, JPEG, WebP, BMP and GIF images with adjustable dimming from 0 to 100% and a reset button. Liquid Glass is calmer now, with almost opaque panels and hairline borders.
+- **Discord RPC:** Settings now has just the “Discord RPC” switch using the built-in Tishora Media application.
+- **New logo:** the Tishora mark (a slanted T with two arcs) with no background, frame or ring — in the app, the executable icon, the website and the README.
+- **Android 0.2.0:** Android is unchanged; the 0.2.0 APK is attached to this release so Android downloads keep working.
 
 ## 0.2.0 — One version for Windows and Android
 

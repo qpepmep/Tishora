@@ -1,11 +1,48 @@
 /* Автоматически сгенерированная копия releases.json для работы сайта без сети. */
 window.TISHORA_RELEASES = {
   "schema": 1,
-  "updated": "2026-12-25",
+  "updated": "2026-12-27",
   "repo": "https://github.com/qpepmep/Tishora",
-  "latest": "0.2.0",
-  "latestTag": "v0.2.0",
+  "latest": "0.2.1",
+  "latestTag": "v0.2.1",
   "releases": [
+    {
+      "version": "0.2.1",
+      "label": "0.2.1",
+      "tag": "v0.2.1",
+      "name": "Tishora 0.2.1 — новый облик Windows-версии",
+      "date": "2026-12-27",
+      "dateLabel": "27 декабря 2026",
+      "prerelease": false,
+      "summary": "Windows-версия Tishora заметно преобразилась: спокойный минималистичный интерфейс с плавными анимациями, обновлённая «Моя волна» с фоновым свечением, отдельное окно настроек волны и ВК Микса, своя картинка на фоне и новый логотип без рамки. Android-версия остаётся на 0.2.0.",
+      "highlights": [
+        "Новый интерфейс: спокойный минималистичный стиль, плавные анимации, главное меню из четырёх разделов (Главная, Моя волна, Поиск, Библиотека) и настройки с вкладками «Оформление», «Интеграции», «Обновления» и «О приложении».",
+        "«Моя волна»: обновлённая карточка с мягким фоновым свечением и лентами; настройки волны открываются в отдельном окне поверх приложения и закрываются по крестику, клику мимо или Esc.",
+        "ВК Микс: выбор микса «Для вас» или «Мои треки», настройка категорий и жанра прямо в окне настроек, кнопка «Другая волна»; выбранные параметры сохраняются.",
+        "Своя картинка на фон окна (PNG, JPEG, WebP, BMP и GIF) с регулируемым затемнением от 0 до 100% и сбросом. Liquid Glass стал спокойнее — почти непрозрачные панели и тонкие линии.",
+        "Discord RPC: в настройках остался только переключатель «Discord RPC» со встроенным приложением Tishora Media.",
+        "Новый логотип: фирменный знак Tishora (наклонная «T» с двумя дугами) без фона, рамки и кольца — в интерфейсе, значке приложения, на сайте и в README.",
+        "Android 0.2.0: Android-версия не изменилась; APK 0.2.0 приложен к выпуску, чтобы загрузка для Android оставалась доступной."
+      ],
+      "assets": [
+        {
+          "name": "Tishora.exe",
+          "platform": "windows",
+          "size": 9413632,
+          "sha256": "9af46164414fe32ae8942577ac1bdb4bdcb7ca00183010c69a2732acc5fab2b3",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+        },
+        {
+          "name": "Tishora-android.apk",
+          "platform": "android",
+          "size": 26775217,
+          "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+        }
+      ],
+      "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.1",
+      "latest": true
+    },
     {
       "version": "0.2.0",
       "label": "0.2.0",
@@ -29,18 +66,18 @@ window.TISHORA_RELEASES = {
           "platform": "windows",
           "size": 9025024,
           "sha256": "eda5806d28e5690714130f20e15fda060818187ec3d5a760d32bdb6a28190d96",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.0/Tishora.exe"
         },
         {
           "name": "Tishora-android.apk",
           "platform": "android",
           "size": 26775217,
           "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.0/Tishora-android.apk"
         }
       ],
       "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.0",
-      "latest": true
+      "latest": false
     },
     {
       "version": "0.1.8",

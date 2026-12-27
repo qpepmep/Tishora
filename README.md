@@ -7,7 +7,7 @@
 **Спокойный музыкальный плеер для Windows и Android.**  
 Яндекс Музыка, VK Музыка, Spotify и локальные файлы — в одном тихом интерфейсе.
 
-Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.0**: Медиа плеер вышел на **Android**, Исправлены недочёты и ошибки потока в Мобильной версии.
+Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.1** для Windows: спокойный минималистичный интерфейс с плавными анимациями, обновлённая «Моя волна» с фоновым свечением, отдельное окно настроек волны и ВК Микса, своя картинка на фоне и новый логотип без рамки. Для Android актуальна версия **0.2.0**.
 
 [![Скачать Tishora.exe](https://img.shields.io/badge/скачать-Tishora.exe-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=windows&logoColor=9ad1c3)](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)
 [![Сайт Tishora](https://img.shields.io/badge/Сайт-Tishora-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=githubpages&logoColor=9ad1c3)](https://qpepmep.github.io/Tishora/)
@@ -32,7 +32,7 @@ Tishora — лёгкий музыкальный плеер с одним акц�
 - **Библиотека** — свои плейлисты, лайки, локальные MP3/WAV/FLAC/OGG/M4A-файлы (хранятся локально на устройстве), история.
 - **Поиск и командная палитра** (`Ctrl+K`), горячие клавиши, контекстные меню, уведомления.
 - **Интеграции**: Яндекс Музыка (вход через Яндекс ID по коду и воспроизведение), VK Музыка (вход через VK: в приложении открывается страница входа VK в браузере, после чего ссылка или токен вставляются в Tishora), Spotify (вход через Spotify по PKCE в браузере с возвратом на локальный адрес, импорт лайков и плейлистов, превью 30 секунд и кнопка «Открыть в Spotify»; в личном тарифе Spotify Developer API работает только у владельца приложения с активной подпиской Spotify Premium). В приложении у сервисов узнаваемые логотипы. На странице «Сервисы и интеграции» — три компактные карточки. SoundCloud удалён в 0.1.1-бета (бывшая 1.3.0): сервис закрыл сторонним плеерам доступ к API, и воспроизведение перестало работать.
-- **Окно без рамки и «Что нового»** — `Tishora.exe` открывается в собственном нативном окне без стандартной рамки, с аккуратной шапкой и кнопками окна, а страница «Что нового» простыми словами рассказывает, что изменилось в каждом выпуске. История версий ведётся в новом порядке: текущая — `0.1.3`, прежние выпуски — `0.1.x` и `0.0.x` с припиской «бета».
+- **Окно без рамки и «Что нового»** — `Tishora.exe` открывается в собственном нативном окне без стандартной рамки, с аккуратной шапкой и кнопками окна, а страница «Что нового» простыми словами рассказывает, что изменилось в каждом выпуске. История версий ведётся в новом порядке: текущая — `0.2.1`, прежние выпуски — `0.2.0`, `0.1.x` и `0.0.x` с припиской «бета».
 - **Автообновление в `Tishora.exe`** — приложение само проверяет свежий выпуск на GitHub. Когда выходит новая версия, в заголовке окна появляется кнопка **«Обновить до …»**: она скачивает `Tishora.exe`, сверяет размер, sha256 и PE-заголовок, заменяет файл и перезапускает Tishora уже в новой версии. Старые выпуски с номерами `v1.x` и `v2.0.0` игнорируются — они относятся к прошлому порядку версий.
 
 | Сейчас играет | Сервисы и интеграции |
@@ -210,7 +210,7 @@ python -X utf8 tools/test_updater.py   # юнит-тесты логики обн
 `tools/test_updater.py` проверяет legacy-логику обновления без запуска exe: сравнение версий (включая игнор старых тегов `v2.0.0`), разбор ответа GitHub API, запрет сторонних URL, скачивание с проверкой размера/sha256/`MZ`, ошибку при неверной контрольной сумме и подмену файла `swap_executable`. `tools/uitest_update.py` относится к прошлой Python-оболочке с pywebview.
 
 ```powershell
-$env:TISHORA_REMOTE_DEBUG = '9333'
+$env:TISHORA_REMOTE_DEBUG = '9333'  # только для legacy Python-оболочки
 $env:TISHORA_VK_AUTH_URL = 'test'       # локальная заглушка окна входа VK вместо настоящей страницы VK
 $env:TISHORA_SPOTIFY_AUTH_URL = 'test'  # локальные заглушки входа, token-endpoint, Web API и превью Spotify
 Start-Process .\dist\Tishora.exe
@@ -228,8 +228,10 @@ git add -A; git commit -m "…"; git push
 
 # exe — вручную прикладываем к GitHub Release
 .\build.ps1
-gh release create v0.1.3 dist\Tishora.exe --latest --title "Tishora 0.1.3" --notes-file notes.md --target main
+gh release create v0.2.1 dist\Tishora.exe --latest --title "Tishora 0.2.1" --notes-file notes.md --target main
 ```
+
+Для Windows-обновлений к релизу прикладывается `Tishora.exe`; к релизу 0.2.1 дополнительно приложен `Tishora-android.apk` версии 0.2.0, чтобы ссылки сайта на `releases/latest` для Android продолжали работать.
 
 ## Лицензия и правовая информация
 
@@ -237,4 +239,4 @@ gh release create v0.1.3 dist\Tishora.exe --latest --title "Tishora 0.1.3" --not
 
 ---
 
-**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)). Version 0.1.3 is a native Rust rewrite of the desktop app (egui/eframe, no WebView2, ~8 MB) with a frameless window, built-in auto-updater and automatic migration of logins, playlists, likes and settings from the previous WebView2 profile. There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account). Version history is renumbered: 0.1.3 is current, earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the exe; build with `.\build.ps1` (cargo build --release).
+**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)) and an Android app ([Tishora-android.apk](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk)). Version 0.2.1 is the current Windows release: a native Rust app (egui/eframe, no WebView2, ~9 MB) with a frameless window, a redesigned calm interface with smooth animations, My Wave with background glow, a separate wave and VK Mix settings window, custom window background images, VK Mix, Discord Rich Presence, built-in auto-updater and the new Tishora logo. Android is at 0.2.0 (Kotlin, Jetpack Compose, Media3). There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account). Earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the exe and [`android/`](android/) for the Android app; build with `.\build.ps1` (cargo build --release).

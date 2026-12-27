@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const APP_NAME: &str = "Tishora";
-pub const APP_VERSION: &str = "0.2.0";
+pub const APP_VERSION: &str = "0.2.1";
 pub const UPDATE_API_URL: &str = "https://api.github.com/repos/qpepmep/Tishora/releases/latest";
 pub const UPDATE_RELEASES_URL: &str = "https://github.com/qpepmep/Tishora/releases";
 pub const SITE_URL: &str = "https://qpepmep.github.io/Tishora/";
@@ -197,27 +197,37 @@ pub struct AppState {
     pub wave_yandex_genre: String,
     #[serde(default)]
     pub wave_vk_genre: String,
-    /// VK Mix settings selected from the categories returned by VK.
+    /// Выбранный микс VK: `common` — «Для вас», `my_music` — «Мои треки».
+    #[serde(default)]
+    pub wave_vk_mix_id: String,
+    /// VK Mix settings for «Для вас» (`common`), выбранные из категорий VK.
     #[serde(default)]
     pub wave_vk_options: HashMap<String, Vec<String>>,
+    /// VK Mix settings for «Мои треки» (`my_music`), если VK вернёт для него категории.
+    #[serde(default)]
+    pub wave_vk_my_music_options: HashMap<String, Vec<String>>,
     /// Характер рекомендаций Rotor: default, favorite, discover или popular.
     #[serde(default)]
     pub wave_diversity: String,
     /// Язык рекомендаций Rotor: default, russian, not-russian или without-words.
     #[serde(default)]
     pub wave_language: String,
-    /// Показывать текущий трек в Discord Rich Presence.
+    /// Показывать текущий трек в Discord Rich Presence (встроенное приложение Tishora Media).
     #[serde(default)]
     pub discord_rpc: bool,
-    /// Application ID приложения Discord (Client ID из Developer Portal).
+    /// Путь к пользовательской картинке фона окна (пусто — без картинки).
     #[serde(default)]
-    pub discord_client_id: String,
+    pub bg_image: String,
+    /// Затемнение фоновой картинки: 0 — светлее, 100 — темнее.
+    #[serde(default = "default_bg_dim")]
+    pub bg_dim: u8,
 }
 
 fn default_theme() -> String { "aurora".into() }
 fn default_glass_color() -> u8 { 10 }
 fn default_glass_matte() -> u8 { 0 }
 fn default_glass_blur() -> u8 { 18 }
+fn default_bg_dim() -> u8 { 45 }
 fn default_volume() -> f32 { 0.7 }
 fn default_repeat() -> String { "off".into() }
 

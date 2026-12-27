@@ -201,6 +201,15 @@ pub fn filter_genre(tracks: &[Track], genre_id: &str) -> Vec<Track> {
         .collect()
 }
 
+/// Мягкий жанровый приоритет для потоков (VK Микс): треки выбранного жанра
+/// встают в начало партии, но остальные треки не выбрасываются — поток не рвётся.
+pub fn prioritize_genre(tracks: &mut Vec<Track>, genre_id: &str) {
+    if genre_id.is_empty() || genre_id == "any" {
+        return;
+    }
+    tracks.sort_by_key(|track| !genre_matches(track, genre_id));
+}
+
 /// Сиды для сессии Rotor: «Моя волна» + настроение/занятие + характер + язык + жанр.
 pub fn rotor_seeds(
     preset_id: &str,
@@ -1061,6 +1070,24 @@ mod tests {
         let tracks = vec![rock, pop];
         assert_eq!(filter_genre(&tracks, "rock").iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["rock"]);
         assert_eq!(filter_genre(&tracks, "any").len(), 2);
+    }
+
+    #[test]
+    fn genre_priority_reorders_batch_without_dropping_tracks() {
+        let mut pop = tr("pop", "Song", "Artist", "Album", "vk");
+        pop.genre = Some("pop".into());
+        let mut rock = tr("rock", "Song", "Artist", "Album", "vk");
+        rock.genre = Some("rock".into());
+        let mut unknown = tr("unknown", "Song", "Artist", "Album", "vk");
+        unknown.genre = None;
+        let mut tracks = vec![pop.clone(), unknown, rock.clone()];
+        prioritize_genre(&mut tracks, "rock");
+        // Рок впереди, остальные треки сохраняются в исходном порядке.
+        assert_eq!(tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["rock", "pop", "unknown"]);
+        let mut untouched = vec![rock.clone(), pop.clone()];
+        prioritize_genre(&mut untouched, "any");
+        assert_eq!(untouched.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["rock", "pop"]);
+        assert_eq!(untouched.len(), 2);
     }
 
     #[test]

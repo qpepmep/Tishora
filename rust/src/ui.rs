@@ -44,6 +44,8 @@ const LOGO_YANDEX: &[u8] = include_bytes!("../../assets/logo-yandex.png");
 const LOGO_VK: &[u8] = include_bytes!("../../assets/logo-vk.png");
 const LOGO_SPOTIFY: &[u8] = include_bytes!("../../assets/logo-spotify.png");
 const LOGO_APP: &[u8] = include_bytes!("../../icon.png");
+/// Белый фирменный знак (T + дуги) без кольца: тонируется цветом текста темы.
+const LOGO_MARK: &[u8] = include_bytes!("../../assets/logo-mark.png");
 
 pub struct Rel {
     pub version: &'static str,
@@ -53,8 +55,23 @@ pub struct Rel {
     pub changes: &'static [&'static str],
 }
 
-/// История версий в новом порядке: текущая 0.2.0, прежние выпуски — 0.1.x и 0.0.x с припиской «бета».
+/// История версий в новом порядке: текущая 0.2.1, прежние выпуски — 0.2.0, 0.1.x и 0.0.x с припиской «бета».
 pub const CHANGELOG: &[Rel] = &[
+    Rel {
+        version: "0.2.1",
+        date: "27 декабря 2026",
+        title: "Новый облик Windows-версии",
+        summary: "Windows-версия Tishora заметно преобразилась: спокойный минималистичный интерфейс с плавными анимациями, обновлённая «Моя волна» с фоновым свечением, отдельное окно настроек волны и ВК Микса, своя картинка на фоне и новый логотип без рамки.",
+        changes: &[
+            "Новый интерфейс: спокойный минималистичный стиль, плавные анимации, главное меню из четырёх разделов (Главная, Моя волна, Поиск, Библиотека) и настройки с вкладками «Оформление», «Интеграции», «Обновления» и «О приложении».",
+            "«Моя волна»: обновлённая карточка с мягким фоновым свечением и лентами; настройки волны открываются в отдельном окне поверх приложения и закрываются по крестику, клику мимо или Esc.",
+            "ВК Микс: выбор микса «Для вас» или «Мои треки», настройка категорий и жанра прямо в окне настроек, кнопка «Другая волна»; выбранные параметры сохраняются.",
+            "Своя картинка на фон окна (PNG, JPEG, WebP, BMP и GIF) с регулируемым затемнением от 0 до 100% и сбросом. Liquid Glass стал спокойнее — почти непрозрачные панели и тонкие линии.",
+            "Discord RPC: в настройках остался только переключатель «Discord RPC» со встроенным приложением Tishora Media.",
+            "Новый логотип: фирменный знак Tishora (наклонная «T» с двумя дугами) без фона, рамки и кольца — в интерфейсе, значке приложения, на сайте и в README.",
+            "Android-версия не изменилась (0.2.0); APK 0.2.0 приложен к выпуску, чтобы загрузка для Android оставалась доступной.",
+        ],
+    },
     Rel {
         version: "0.2.0",
         date: "25 декабря 2026",
@@ -256,17 +273,27 @@ fn palette_key(state: &AppState) -> String {
     )
 }
 
-fn glass_shadow(pal: &Palette) -> egui::Shadow {
-    if pal.bg.a() < 255 {
-        egui::Shadow {
-            offset: [0, 7],
-            blur: 22,
-            spread: 1,
-            color: alpha(Color32::BLACK, 0.30),
-        }
+/// Нормализует идентификатор микса VK: всё неизвестное считаем «Для вас».
+fn vk_mix_id_or_default(id: &str) -> &'static str {
+    if id == api::VK_MIX_MY_MUSIC {
+        api::VK_MIX_MY_MUSIC
     } else {
-        egui::Shadow::NONE
+        api::VK_MIX_FOR_YOU
     }
+}
+
+/// Человекочитаемое имя микса VK для заголовков и метаданных.
+fn vk_mix_label(mix_id: &str) -> &'static str {
+    if mix_id == api::VK_MIX_MY_MUSIC {
+        "Мои треки"
+    } else {
+        "Для вас"
+    }
+}
+
+/// В минималистичной теме у карточек нет тяжёлых теней — только тонкая рамка.
+fn glass_shadow(_pal: &Palette) -> egui::Shadow {
+    egui::Shadow::NONE
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -278,9 +305,47 @@ enum View {
     Liked,
     Recent,
     Local,
-    Services,
-    Versions,
     Settings,
+}
+
+/// Вкладки единого хаба «Настройки».
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SettingsTab {
+    Appearance,
+    Integrations,
+    Updates,
+    About,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 4] = [
+        SettingsTab::Appearance,
+        SettingsTab::Integrations,
+        SettingsTab::Updates,
+        SettingsTab::About,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => "Оформление",
+            SettingsTab::Integrations => "Интеграции",
+            SettingsTab::Updates => "Обновления",
+            SettingsTab::About => "О приложении",
+        }
+    }
+
+    fn glyph(self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => IC_PALETTE,
+            SettingsTab::Integrations => IC_PLUG,
+            SettingsTab::Updates => IC_DOWNLOAD,
+            SettingsTab::About => IC_INFO,
+        }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
+    }
 }
 
 #[derive(Clone)]
@@ -301,10 +366,14 @@ enum Msg {
     VkMixStarted {
         result: Result<(Vec<api::VkMixCategory>, api::VkMixOptions, Vec<Track>), String>,
         cfg: VkCfg,
+        mix_id: String,
+        seq: u64,
     },
     VkMixBatch {
         result: Result<Vec<Track>, String>,
         cfg: VkCfg,
+        mix_id: String,
+        seq: u64,
     },
     RotorSession { result: Result<api::YandexWaveSession, String>, cfg: YandexCfg },
     RotorBatch { result: Result<api::YandexWaveBatch, String>, cfg: YandexCfg },
@@ -358,6 +427,10 @@ pub struct TishoraApp {
     play: Playback,
     last_finished_seq: u64,
     view: View,
+    /// Активная вкладка хаба «Настройки».
+    settings_tab: SettingsTab,
+    /// Момент последней смены экрана — для плавного появления контента.
+    view_enter: Instant,
     open_playlist: Option<Playlist>,
     nav_back: Vec<(View, Option<Playlist>)>,
     nav_fwd: Vec<(View, Option<Playlist>)>,
@@ -365,8 +438,12 @@ pub struct TishoraApp {
     queue_open: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    logo: TextureHandle,
     logos: HashMap<&'static str, TextureHandle>,
+    logo_mark: TextureHandle,
+    /// Пользовательская картинка фона окна и путь, для которого она загружена.
+    bg_tex: Option<TextureHandle>,
+    bg_tex_path: String,
+    bg_tex_error: String,
     covers: HashMap<String, TextureHandle>,
     cover_pending: HashSet<String>,
     query: String,
@@ -418,7 +495,13 @@ pub struct TishoraApp {
     vk_mix_seen: HashSet<String>,
     vk_mix_batch_loading: bool,
     vk_mix_exhausted: bool,
+    /// Номер последнего запроса VK Микса: ответы на устаревшие запросы игнорируются.
+    vk_mix_request_seq: u64,
+    /// После смены настроек уже играющий VK Микс должен зазвучать заново.
+    vk_autoplay_on_start: bool,
     wave_queue_active: bool,
+    /// Раскрыта ли панель настроек «Моей волны» / «ВК Микса» (кнопки «Изменить Волну» / «Настрой Микс»).
+    wave_settings_open: bool,
     collapsed_playlist_groups: HashSet<&'static str>,
     /// Импульсы анимаций кнопок «назад», Play/Pause и «вперёд».
     pulse_prev: Option<Instant>,
@@ -427,10 +510,14 @@ pub struct TishoraApp {
 }
 
 fn tex_from_png(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    tex_from_png_opts(ctx, name, bytes, TextureOptions::LINEAR)
+}
+
+fn tex_from_png_opts(ctx: &egui::Context, name: &str, bytes: &[u8], opts: TextureOptions) -> Option<TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img.into_raw());
-    Some(ctx.load_texture(name, ci, TextureOptions::LINEAR))
+    Some(ctx.load_texture(name, ci, opts))
 }
 
 /// Настраивает системный материал и скругляет углы окна средствами Windows 11 (DWM).
@@ -521,34 +608,230 @@ fn stroke_arc(p: &egui::Painter, c: Pos2, radius: f32, start: f32, span: f32, st
     p.add(egui::Shape::line(pts, stroke));
 }
 
-/// Анимированная волна из нескольких синусоид для карточки «Моя волна».
-fn draw_wave_lines(p: &egui::Painter, rect: Rect, pal: &Palette, time: f64, energy: f32) {
-    let phases = [0.0f32, 1.7, 3.4];
-    let amps = [1.0f32, 0.72, 0.5];
-    let cols = [
-        alpha(pal.accent, 0.85),
-        alpha(pal.accent2, 0.65),
-        alpha(pal.accent, 0.40),
-    ];
-    let mid = rect.center().y;
-    let n = 56usize;
-    for k in 0..3 {
-        let amp = rect.height() * 0.30 * amps[k] * (0.72 + 0.28 * energy);
-        let freq = 1.0 + k as f32 * 0.35;
-        let speed = 1.25 + k as f32 * 0.3;
-        let phase = time as f32 * speed + phases[k];
-        let mut pts = Vec::with_capacity(n + 1);
-        for i in 0..=n {
-            let f = i as f32 / n as f32;
-            let x = rect.left() + rect.width() * f;
-            let env = (f * std::f32::consts::PI).sin().powf(0.7);
-            let y = mid
-                + (f * std::f32::consts::TAU * freq + phase).sin() * amp * env
-                + (f * std::f32::consts::TAU * 2.3 * freq - phase * 0.6).sin() * amp * 0.22 * env;
-            pts.push(pos2(x, y));
+/// Одна светящаяся лента волны. Полоса строится мешем: по ширине цвет плавно
+/// перетекает через три опорных цвета, а по толщине яркость спадает от ядра
+/// к прозрачным внешним кромкам — получается мягкое свечение без ступенек.
+#[allow(clippy::too_many_arguments)]
+fn wave_ribbon(
+    p: &egui::Painter,
+    rect: Rect,
+    time: f32,
+    energy: f32,
+    bias: f32,
+    amp: f32,
+    cycles: f32,
+    speed: f32,
+    phase: f32,
+    core: f32,
+    halo: f32,
+    alpha_core: f32,
+    cols: [Color32; 3],
+) {
+    use std::f32::consts::{PI, TAU};
+    const N: usize = 72;
+    const ROW_ALPHA: [f32; 11] = [0.0, 0.03, 0.085, 0.20, 0.58, 1.0, 0.58, 0.20, 0.085, 0.03, 0.0];
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.reserve((N + 1) * ROW_ALPHA.len());
+    mesh.indices.reserve(N * (ROW_ALPHA.len() - 1) * 6);
+    let e = 0.72 + 0.28 * energy.clamp(0.0, 1.0);
+    for i in 0..=N {
+        let f = i as f32 / N as f32;
+        let edge = smoothstep01(f / 0.10) * smoothstep01((1.0 - f) / 0.10);
+        let x = rect.left() + rect.width() * f;
+        let ang = f * TAU * cycles + phase + time * speed;
+        let env = (f * PI).sin().powf(0.55);
+        let y = rect.center().y
+            + bias * rect.height()
+            + (ang.sin() * 0.72 + (ang * 1.7 + 1.3).sin() * 0.28) * amp * rect.height() * e * env;
+        let wobble = 0.62 + 0.38 * (f * TAU * 1.15 + phase * 0.7 - time * speed * 0.75).sin();
+        let hw = (halo * wobble).max(core * 2.8);
+        let offs = [
+            -hw,
+            -hw * 0.80,
+            -hw * 0.58,
+            -hw * 0.38,
+            -core,
+            0.0,
+            core,
+            hw * 0.38,
+            hw * 0.58,
+            hw * 0.80,
+            hw,
+        ];
+        let col_f = if f < 0.5 {
+            mix(cols[0], cols[1], f * 2.0)
+        } else {
+            mix(cols[1], cols[2], (f - 0.5) * 2.0)
+        };
+        for (r, off) in offs.iter().enumerate() {
+            let a = alpha_core * ROW_ALPHA[r] * edge;
+            mesh.colored_vertex(pos2(x, y + off), alpha(col_f, a));
         }
-        p.add(egui::Shape::line(pts, Stroke::new(1.7 - k as f32 * 0.25, cols[k])));
     }
+    let rows = ROW_ALPHA.len() as u32;
+    for i in 0..N as u32 {
+        for r in 0..rows - 1 {
+            let a = i * rows + r;
+            let b = (i + 1) * rows + r;
+            let c = a + 1;
+            let d = b + 1;
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(b, d, c);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Большая анимированная волна «Моей волны»: несколько разноцветных светящихся
+/// лент, плавно перетекающих друг в друга, и мерцающие искры — как в Яндекс Музыке.
+fn draw_wave_ribbons(
+    p: &egui::Painter,
+    rect: Rect,
+    pal: &Palette,
+    time: f64,
+    energy: f32,
+    glow: (Color32, Color32, Color32),
+) {
+    if rect.width() < 80.0 || rect.height() < 28.0 {
+        return;
+    }
+    let (a, b, c) = glow;
+    let tt = time as f32;
+    let sparkle_k = if pal.dark { 1.0 } else { 0.55 };
+    for i in 0..14usize {
+        let fx = ((i as f32 * 0.618_034 + 0.13) % 1.0).clamp(0.04, 0.96);
+        let fy = ((i as f32 * 0.381_966 + 0.29) % 1.0).clamp(0.10, 0.90);
+        let seed = i as f32 * 1.7;
+        let x = rect.left() + rect.width() * (fx + 0.010 * (tt * 0.22 + seed).sin());
+        let y = rect.top() + rect.height() * (fy + 0.045 * (tt * 0.26 + seed * 1.3).cos());
+        let tw = 0.5 + 0.5 * (tt * (0.55 + 0.07 * (i % 5) as f32) + seed * 2.3).sin();
+        let tw = tw * tw;
+        let col = match i % 3 {
+            0 => a,
+            1 => b,
+            _ => c,
+        };
+        p.circle_filled(pos2(x, y), 2.2 + 1.8 * tw, alpha(col, (0.14 + 0.12 * tw) * sparkle_k));
+        p.circle_filled(
+            pos2(x, y),
+            0.9 + 0.6 * tw,
+            alpha(mix(col, Color32::WHITE, 0.35), (0.35 + 0.35 * tw) * sparkle_k),
+        );
+    }
+    let bright = |col: Color32, k: f32| mix(col, Color32::WHITE, k);
+    // Дальние мягкие ленты — атмосфера и объём.
+    wave_ribbon(p, rect, tt, energy, 0.14, 0.15, 0.80, 0.52, 5.1, 5.0, 26.0, 0.20, [a, c, b]);
+    // Средние цветные ленты.
+    wave_ribbon(p, rect, tt, energy, 0.08, 0.19, 1.10, 1.22, 4.0, 1.9, 11.0, 0.46, [c, b, a]);
+    wave_ribbon(p, rect, tt, energy, -0.05, 0.17, 1.90, 0.72, 2.1, 2.3, 13.0, 0.52, [b, a, c]);
+    // Главная широкая лента.
+    wave_ribbon(p, rect, tt, energy, 0.01, 0.23, 1.35, 0.95, 0.4, 3.2, 17.0, 0.70, [a, c, b]);
+    wave_ribbon(p, rect, tt, energy, -0.10, 0.13, 2.45, 1.48, 1.2, 1.3, 7.0, 0.42, [b, c, a]);
+    // Яркая тонкая линия поверх — блик.
+    wave_ribbon(
+        p,
+        rect,
+        tt,
+        energy,
+        0.0,
+        0.25,
+        1.55,
+        1.05,
+        3.2,
+        1.05,
+        5.5,
+        0.80,
+        [bright(a, 0.45), bright(b, 0.35), bright(c, 0.45)],
+    );
+}
+
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Цвета фонового свечения «Моей волны». У цветных тем берутся акценты палитры,
+/// а у нейтральных (например, «Серебро» в Liquid Glass) они подмешиваются
+/// к сине-голубым, чтобы свечение не превращалось в серое пятно.
+fn wave_glow_colors(pal: &Palette) -> (Color32, Color32, Color32) {
+    let chroma = |c: Color32| {
+        let mx = c.r().max(c.g()).max(c.b()) as f32;
+        let mn = c.r().min(c.g()).min(c.b()) as f32;
+        mx - mn
+    };
+    let gray = ((42.0 - chroma(pal.accent).min(chroma(pal.accent2))) / 42.0).clamp(0.0, 1.0);
+    let a = mix(pal.accent, Color32::from_rgb(0x5b, 0x6c, 0xff), gray);
+    let b = mix(pal.accent2, Color32::from_rgb(0x2f, 0xb8, 0xd9), gray);
+    let violet = mix(pal.accent, Color32::from_rgb(0xe0, 0x7a, 0xc8), 0.45);
+    let c = mix(violet, Color32::from_rgb(0xb8, 0x6b, 0xe6), gray);
+    (a, b, c)
+}
+
+/// Мягкое многоцветное свечение внутри карточки: сетка с плавными цветными
+/// пятнами, затухающими у самых краёв, чтобы не выходить за скруглённые углы.
+/// `blobs`: (центр по X 0..1, центр по Y 0..1, радиус в долях ширины, цвет).
+fn paint_card_glow(p: &egui::Painter, rect: Rect, blobs: &[(f32, f32, f32, Color32)]) {
+    if !rect.is_positive() || rect.width() < 40.0 || rect.height() < 40.0 {
+        return;
+    }
+    const NX: usize = 28;
+    const NY: usize = 20;
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.reserve((NX + 1) * (NY + 1));
+    mesh.indices.reserve(NX * NY * 6);
+    for iy in 0..=NY {
+        let fy = iy as f32 / NY as f32;
+        let ey = smoothstep01(fy / 0.10) * smoothstep01((1.0 - fy) / 0.10);
+        for ix in 0..=NX {
+            let fx = ix as f32 / NX as f32;
+            let ex = smoothstep01(fx / 0.07) * smoothstep01((1.0 - fx) / 0.07);
+            let edge = ex * ey;
+            let mut cr = 0.0f32;
+            let mut cg = 0.0f32;
+            let mut cb = 0.0f32;
+            let mut ca = 0.0f32;
+            if edge > 0.001 {
+                for (bx, by, br, col) in blobs {
+                    let dx = (fx - bx) * rect.width();
+                    let dy = (fy - by) * rect.height();
+                    let rr = (*br * rect.width()).max(1.0);
+                    let d = ((dx * dx + dy * dy).sqrt() / rr).clamp(0.0, 1.0);
+                    let w = (1.0 - d) * (1.0 - d);
+                    if w > 0.0005 {
+                        let a = w * edge * (col.a() as f32 / 255.0);
+                        cr += col.r() as f32 * a;
+                        cg += col.g() as f32 * a;
+                        cb += col.b() as f32 * a;
+                        ca += a;
+                    }
+                }
+            }
+            let a = ca.clamp(0.0, 1.0);
+            let color = if ca > 0.0001 && a > 0.0 {
+                Color32::from_rgba_unmultiplied(
+                    (cr / ca).round().clamp(0.0, 255.0) as u8,
+                    (cg / ca).round().clamp(0.0, 255.0) as u8,
+                    (cb / ca).round().clamp(0.0, 255.0) as u8,
+                    (a * 255.0).round() as u8,
+                )
+            } else {
+                Color32::TRANSPARENT
+            };
+            mesh.colored_vertex(
+                pos2(rect.left() + rect.width() * fx, rect.top() + rect.height() * fy),
+                color,
+            );
+        }
+    }
+    for iy in 0..NY {
+        for ix in 0..NX {
+            let i = (iy * (NX + 1) + ix) as u32;
+            let j = i + (NX + 1) as u32;
+            mesh.add_triangle(i, i + 1, j);
+            mesh.add_triangle(i + 1, j + 1, j);
+        }
+    }
+    p.add(egui::Shape::mesh(mesh));
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -653,24 +936,6 @@ fn transport_button(
     resp
 }
 
-/// Мягкое радиальное свечение (градиент через Mesh) — для подсветки обложки и «Волны».
-fn radial_glow(p: &egui::Painter, center: Pos2, radius: f32, color: Color32) {
-    if radius <= 0.5 || color.a() == 0 {
-        return;
-    }
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(center, color);
-    let segs = 40usize;
-    for i in 0..=segs {
-        let a = i as f32 / segs as f32 * std::f32::consts::TAU;
-        mesh.colored_vertex(pos2(center.x + radius * a.cos(), center.y + radius * a.sin()), Color32::TRANSPARENT);
-    }
-    for i in 0..segs {
-        mesh.add_triangle(0, 1 + i as u32, 2 + i as u32);
-    }
-    p.add(egui::Shape::mesh(mesh));
-}
-
 /// Тёмная приглушающая подложка ПОД панелями Liquid Glass: не даёт светлому
 /// рабочему столу/окну «выбеливать» тёмное стекло (Acrylic просвечивает сквозь неё).
 /// Рисуется в фоновом слое до панелей, поэтому не затемняет текст и виджеты.
@@ -682,46 +947,41 @@ fn glass_backdrop(ctx: &egui::Context, pal: &Palette) {
     }
 }
 
-/// Цветные световые блики ПОВЕРХ полупрозрачных панелей Liquid Glass (под окнами
-/// и тостами): синее свечение справа сверху, мягкое свечение слева снизу и
-/// плавный вертикальный блик сверху. Белой обводки/кромки здесь нет.
-fn glass_backdrop_overlay(ctx: &egui::Context, pal: &Palette) {
-    let rect = ctx.screen_rect();
-    if !rect.is_positive() {
+// ------------------------------------------------------------------ минималистичное стекло
+
+/// Плоская подложка панели: ровная заливка без градиентов, свечений и бликов.
+/// `tone` (0..1) едва заметно подмешивает акцент — только для активных элементов.
+fn glass_surface(p: &egui::Painter, pal: &Palette, rect: Rect, radius: u8, tone: f32) {
+    if !rect.is_positive() || rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
-    let painter = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::new("glass-glow")));
-    // В тёмном стекле синий блик справа сверху — главный цветовой акцент
-    // (как на эталоне): он ярче и шире, чем в светлой теме.
-    let (center_shift, radius_k, glow) = if pal.dark {
-        (0.06, 0.62, 0.30)
-    } else {
-        (0.12, 0.62, 0.22)
-    };
-    radial_glow(
-        &painter,
-        pos2(rect.right() - rect.width() * center_shift, rect.top() + rect.height() * 0.08),
-        rect.width() * radius_k,
-        alpha(pal.accent, glow),
-    );
-    radial_glow(
-        &painter,
-        pos2(rect.left() + rect.width() * 0.10, rect.bottom() - rect.height() * 0.08),
-        rect.width() * 0.48,
-        alpha(pal.accent2, if pal.dark { 0.12 } else { 0.13 }),
-    );
-    // Мягкий вертикальный блик без прямоугольной границы: верх ярче,
-    // к низу цвет плавно сходит в прозрачность.
-    let sheen_bottom = rect.top() + (rect.height() * 0.34).min(250.0);
-    let mut sheen = egui::Mesh::default();
-    let top = alpha(Color32::WHITE, 0.035);
-    sheen.colored_vertex(rect.left_top(), top);
-    sheen.colored_vertex(rect.right_top(), top);
-    sheen.colored_vertex(pos2(rect.right(), sheen_bottom), Color32::TRANSPARENT);
-    sheen.colored_vertex(pos2(rect.left(), sheen_bottom), Color32::TRANSPARENT);
-    sheen.add_triangle(0, 1, 2);
-    sheen.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(sheen));
+    let t = (tone * 0.5).clamp(0.0, 0.12);
+    let fill = if t > 0.0 { mix(pal.surface, pal.accent, t) } else { pal.surface };
+    p.rect_filled(rect, CornerRadius::same(radius), fill);
+}
+
+/// Плоская карточка: ровная заливка, тонкая рамка, без теней и бликов.
+/// Возвращает результат замыкания; ширину выставляет по доступной.
+fn glass_card<R>(
+    ui: &mut Ui,
+    pal: &Palette,
+    radius: u8,
+    tone: f32,
+    margin: i8,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let t = (tone * 0.5).clamp(0.0, 0.12);
+    let fill = if t > 0.0 { mix(pal.surface, pal.accent, t) } else { pal.surface };
+    Frame::new()
+        .fill(fill)
+        .corner_radius(CornerRadius::same(radius))
+        .inner_margin(Margin::same(margin))
+        .stroke(Stroke::new(1.0, pal.border))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
 }
 
 /// Раскладывает элементы разной ширины по строкам (как flex-wrap): (индекс, ширина).
@@ -754,15 +1014,17 @@ impl TishoraApp {
         let pal = palette_for_state(&store.state);
         let (tx, rx) = mpsc::channel();
         let audio = AudioHandle::spawn();
-        let logo = tex_from_png(ctx, "tishora-logo", LOGO_APP).unwrap_or_else(|| {
-            ctx.load_texture("empty", egui::ColorImage::new([2, 2], Color32::TRANSPARENT), TextureOptions::LINEAR)
-        });
         let mut logos = HashMap::new();
         for (id, bytes) in [("yandex", LOGO_YANDEX), ("vk", LOGO_VK), ("spotify", LOGO_SPOTIFY)] {
             if let Some(t) = tex_from_png(ctx, &format!("logo-{}", id), bytes) {
                 logos.insert(id, t);
             }
         }
+        // Знак логотипа с мип-уровнями: остаётся гладким при любом размере (20–56 px).
+        let mark_opts = TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+        let logo_mark = tex_from_png_opts(ctx, "tishora-logo-mark", LOGO_MARK, mark_opts).unwrap_or_else(|| {
+            ctx.load_texture("empty-mark", egui::ColorImage::new([2, 2], Color32::TRANSPARENT), TextureOptions::LINEAR)
+        });
         let volume = if store.state.muted { 0.0 } else { store.state.volume };
         audio.send(AudioCmd::SetVolume(volume));
         let queue = store.state.queue_ids.clone();
@@ -775,6 +1037,8 @@ impl TishoraApp {
             play: Playback::default(),
             last_finished_seq: 0,
             view: View::Home,
+            settings_tab: SettingsTab::Appearance,
+            view_enter: Instant::now(),
             open_playlist: None,
             nav_back: Vec::new(),
             nav_fwd: Vec::new(),
@@ -782,8 +1046,11 @@ impl TishoraApp {
             queue_open: false,
             tx,
             rx,
-            logo,
             logos,
+            logo_mark,
+            bg_tex: None,
+            bg_tex_path: String::new(),
+            bg_tex_error: String::new(),
             covers: HashMap::new(),
             cover_pending: HashSet::new(),
             query: String::new(),
@@ -831,7 +1098,10 @@ impl TishoraApp {
             vk_mix_seen: HashSet::new(),
             vk_mix_batch_loading: false,
             vk_mix_exhausted: false,
+            vk_mix_request_seq: 0,
+            vk_autoplay_on_start: false,
             wave_queue_active: false,
+            wave_settings_open: false,
             collapsed_playlist_groups: ["yandex", "vk", "spotify"].into_iter().collect(),
             pulse_prev: None,
             pulse_next: None,
@@ -851,6 +1121,80 @@ impl Drop for TishoraApp {
 // ------------------------------------------------------------------ действия
 
 impl TishoraApp {
+    /// Фон «хрома» (панелей-рамок): при пользовательской картинке фона панели
+    /// становятся полупрозрачными, чтобы картинка была видна под интерфейсом.
+    fn chrome(&self, c: Color32, a: f32) -> Color32 {
+        if self.bg_tex.is_some() {
+            alpha(c, a)
+        } else {
+            c
+        }
+    }
+
+    /// Перезагружает пользовательскую картинку фона, если путь в настройках изменился.
+    fn sync_bg_image(&mut self, ctx: &egui::Context) {
+        let want = self.store.state.bg_image.trim().to_string();
+        if want == self.bg_tex_path {
+            return;
+        }
+        self.bg_tex_path = want.clone();
+        self.bg_tex = None;
+        self.bg_tex_error.clear();
+        if want.is_empty() {
+            return;
+        }
+        match image::open(&want) {
+            Ok(img) => {
+                let img = img.to_rgba8();
+                let (w, h) = img.dimensions();
+                // Ограничиваем размер текстуры, чтобы большие обои не съедали память.
+                let max_side = 2560u32;
+                let (tw, th, rgba) = if w.max(h) > max_side {
+                    let k = max_side as f32 / w.max(h) as f32;
+                    let nw = ((w as f32 * k).round() as u32).max(1);
+                    let nh = ((h as f32 * k).round() as u32).max(1);
+                    let small = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
+                    (nw, nh, small.into_raw())
+                } else {
+                    (w, h, img.into_raw())
+                };
+                let color = egui::ColorImage::from_rgba_unmultiplied([tw as usize, th as usize], &rgba);
+                self.bg_tex = Some(ctx.load_texture("bg-image", color, egui::TextureOptions::LINEAR));
+            }
+            Err(err) => {
+                self.bg_tex_error = format!("Не удалось открыть изображение: {err}");
+            }
+        }
+    }
+
+    /// Рисует фоновую картинку с заполнением окна (cover) и затемнением из настроек.
+    fn paint_bg(&self, ctx: &egui::Context, tex: &TextureHandle) {
+        let rect = ctx.screen_rect();
+        if !rect.is_positive() {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let size = tex.size_vec2();
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return;
+        }
+        let screen_aspect = rect.width() / rect.height().max(1.0);
+        let img_aspect = size.x / size.y;
+        let uv = if img_aspect > screen_aspect {
+            let w = screen_aspect / img_aspect;
+            let m = (1.0 - w) * 0.5;
+            Rect::from_min_max(pos2(m, 0.0), pos2(1.0 - m, 1.0))
+        } else {
+            let h = img_aspect / screen_aspect;
+            let m = (1.0 - h) * 0.5;
+            Rect::from_min_max(pos2(0.0, m), pos2(1.0, 1.0 - m))
+        };
+        painter.image(tex.id(), rect, uv, Color32::WHITE);
+        let dim = self.store.state.bg_dim.min(100) as f32 / 100.0;
+        let scrim = alpha(opaque(self.pal.bg), 0.08 + 0.84 * dim);
+        painter.rect_filled(rect, CornerRadius::ZERO, scrim);
+    }
+
     fn toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
     }
@@ -927,30 +1271,35 @@ impl TishoraApp {
             self.store.providers.vk.device_id = vcfg.device_id.clone();
             self.store.save();
             let device_id = vcfg.device_id.clone();
-            let saved_options = self.store.state.wave_vk_options.clone();
+            let mix_id = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id).to_string();
+            let saved_options = if mix_id == api::VK_MIX_MY_MUSIC {
+                self.store.state.wave_vk_my_music_options.clone()
+            } else {
+                self.store.state.wave_vk_options.clone()
+            };
             let tx = self.tx.clone();
             self.vk_mix_batch_loading = false;
             self.vk_mix_exhausted = false;
             self.vk_mix_seen.clear();
-            self.vk_mix_settings.clear();
+            self.vk_mix_request_seq = self.vk_mix_request_seq.wrapping_add(1);
+            let seq = self.vk_mix_request_seq;
             thread::spawn(move || {
-                let result = api::vk_mix_settings(&vcfg, &device_id, "common").and_then(|settings| {
-                    let options = if saved_options.is_empty() {
-                        api::vk_mix_selected_options(&settings)
+                let result = (|| -> Result<(Vec<api::VkMixCategory>, api::VkMixOptions, Vec<Track>), String> {
+                    // Настройки — вспомогательный шаг: если VK не отдал категории для
+                    // выбранного микса (обычная ситуация для «Моих треков»), поток
+                    // всё равно запускается без фильтров.
+                    let settings = api::vk_mix_settings(&vcfg, &device_id, &mix_id).unwrap_or_default();
+                    let options = if settings.is_empty() {
+                        api::VkMixOptions::new()
                     } else {
-                        saved_options
+                        api::vk_mix_merge_options(&settings, &saved_options)
                     };
-                    let tracks = api::vk_mix_tracks(
-                        &vcfg,
-                        "common",
-                        &device_id,
-                        false,
-                        &options,
-                        &vk_genre,
-                    )?;
+                    let mut tracks = api::vk_mix_tracks(&vcfg, &mix_id, &device_id, false, &options)?;
+                    // Жанр — мягкий приоритет: треки жанра впереди, но поток не режется.
+                    wave::prioritize_genre(&mut tracks, &vk_genre);
                     Ok((settings, options, tracks))
-                });
-                let _ = tx.send(Msg::VkMixStarted { result, cfg: vcfg });
+                })();
+                let _ = tx.send(Msg::VkMixStarted { result, cfg: vcfg, mix_id, seq });
             });
             return;
         }
@@ -1006,18 +1355,24 @@ impl TishoraApp {
     }
 
     fn fetch_more_vk_mix(&mut self) {
-        if self.vk_mix_batch_loading || self.vk_mix_exhausted {
+        if self.vk_mix_batch_loading || self.vk_mix_exhausted || self.wave_loading.contains("vk") {
             return;
         }
         self.vk_mix_batch_loading = true;
         let cfg = self.store.providers.vk.clone();
         let device_id = cfg.device_id.clone();
-        let options = self.store.state.wave_vk_options.clone();
-        let genre = self.store.state.wave_vk_genre.clone();
+        let mix_id = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id).to_string();
+        let options = if mix_id == api::VK_MIX_MY_MUSIC {
+            self.store.state.wave_vk_my_music_options.clone()
+        } else {
+            self.store.state.wave_vk_options.clone()
+        };
+        let seq = self.vk_mix_request_seq;
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let result = api::vk_mix_tracks(&cfg, "common", &device_id, true, &options, &genre);
-            let _ = tx.send(Msg::VkMixBatch { result, cfg });
+            // append=1 продолжает тот же поток с теми же настройками.
+            let result = api::vk_mix_tracks(&cfg, &mix_id, &device_id, true, &options);
+            let _ = tx.send(Msg::VkMixBatch { result, cfg, mix_id, seq });
         });
     }
 
@@ -1057,6 +1412,11 @@ impl TishoraApp {
     }
 
     fn restart_wave_provider(&mut self) {
+        // Любые ответы VK Микса, отправленные до этого перезапуска, уже не актуальны.
+        self.vk_mix_request_seq = self.vk_mix_request_seq.wrapping_add(1);
+        self.vk_autoplay_on_start = false;
+        self.wave_loading.remove("vk");
+        self.vk_mix_batch_loading = false;
         match self.active_wave_provider() {
             "yandex" => self.restart_rotor_wave(),
             provider @ ("vk" | "spotify") => {
@@ -1066,7 +1426,6 @@ impl TishoraApp {
                 if provider == "vk" {
                     self.wave_queue_active = false;
                     self.vk_mix_seen.clear();
-                    self.vk_mix_settings.clear();
                     self.vk_mix_batch_loading = false;
                     self.vk_mix_exhausted = false;
                 }
@@ -1079,6 +1438,25 @@ impl TishoraApp {
                 self.wave_key.clear();
             }
         }
+    }
+
+    /// Перезапускает поток VK Микса с текущими настройками. Если волна сейчас
+    /// играет, `autoplay` запускает свежую партию с начала — смена настроек
+    /// слышна сразу, а не после следующего нажатия.
+    fn restart_vk_mix(&mut self, autoplay: bool) {
+        let was_wave_queue = self.wave_queue_active;
+        self.vk_mix_request_seq = self.vk_mix_request_seq.wrapping_add(1);
+        self.remote_wave.remove("vk");
+        self.wave_errors.remove("vk");
+        self.wave_loading.remove("vk");
+        self.vk_mix_seen.clear();
+        self.vk_mix_batch_loading = false;
+        self.vk_mix_exhausted = false;
+        self.vk_autoplay_on_start = autoplay && was_wave_queue;
+        self.wave_queue_active = self.vk_autoplay_on_start;
+        self.wave = None;
+        self.wave_key.clear();
+        self.start_wave_fetch("vk");
     }
 
     fn recover_rotor_wave(&mut self) {
@@ -1343,35 +1721,67 @@ impl TishoraApp {
                     }
                 }
             }
-            Msg::VkMixStarted { result, cfg } => {
+            Msg::VkMixStarted { result, cfg, mix_id, seq } => {
                 self.store.providers.vk = cfg;
+                let current_mix = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id).to_string();
+                // Пока запрос был в пути, пользователь мог сменить микс или настройки:
+                // применяем только самый свежий ответ.
+                if seq != self.vk_mix_request_seq || mix_id != current_mix {
+                    return;
+                }
                 self.wave_loading.remove("vk");
                 match result {
                     Ok((settings, options, tracks)) => {
-                        self.store.state.wave_vk_options = options;
+                        // Сохранённые настройки каждого микса живут отдельно:
+                        // переключение на «Мои треки» не затирает выбор «Для вас».
+                        if mix_id == api::VK_MIX_MY_MUSIC {
+                            self.store.state.wave_vk_my_music_options = options;
+                        } else {
+                            self.store.state.wave_vk_options = options;
+                        }
                         self.vk_mix_settings = settings;
                         self.vk_mix_seen = tracks.iter().map(|track| track.id.clone()).collect();
                         for track in &tracks {
                             self.catalog_tracks.insert(track.id.clone(), track.clone());
                         }
-                        self.remote_wave.insert("vk", tracks);
-                        self.wave_errors.remove("vk");
+                        let want_autoplay = self.vk_autoplay_on_start;
+                        self.vk_autoplay_on_start = false;
+                        if tracks.is_empty() {
+                            self.wave_queue_active = false;
+                            self.wave_errors.insert(
+                                "vk",
+                                "VK Микс вернул пустую партию треков. Попробуйте сменить настройки или запустить волну ещё раз.".into(),
+                            );
+                        } else {
+                            self.wave_errors.remove("vk");
+                        }
+                        self.vk_mix_exhausted = false;
+                        self.remote_wave.insert("vk", tracks.clone());
                         self.wave = None;
                         self.wave_key.clear();
+                        if want_autoplay && !tracks.is_empty() {
+                            self.play_context(&tracks, 0);
+                        }
                     }
                     Err(error) => {
+                        self.vk_autoplay_on_start = false;
+                        self.wave_queue_active = false;
                         self.wave_errors.insert("vk", error);
                     }
                 }
                 self.store.save();
             }
-            Msg::VkMixBatch { result, cfg } => {
+            Msg::VkMixBatch { result, cfg, mix_id, seq } => {
                 self.store.providers.vk = cfg;
+                let current_mix = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id).to_string();
+                if seq != self.vk_mix_request_seq || mix_id != current_mix {
+                    return;
+                }
                 self.vk_mix_batch_loading = false;
                 match result {
                     Ok(batch) if batch.is_empty() => {
                         self.vk_mix_exhausted = true;
-                        self.wave_errors.insert("vk", "ВК Микс не вернул следующую партию.".into());
+                        self.wave_errors.insert("vk", "VK Микс не вернул следующую партию.".into());
                     }
                     Ok(batch) => {
                         let mut added = Vec::new();
@@ -1701,7 +2111,8 @@ impl TishoraApp {
     /// клонировать трек и не дёргать мьютекс фонового потока каждый кадр.
     fn sync_discord(&mut self) {
         let enabled = self.store.state.discord_rpc;
-        let client_id = self.store.state.discord_client_id.trim().to_string();
+        // Application ID всегда встроенный (Tishora Media) — менять его в интерфейсе нельзя.
+        let client_id = discord::DEFAULT_CLIENT_ID.to_string();
         let state = self.play.state;
         let active = matches!(state, PlayState::Playing | PlayState::Paused);
         let track = if active { self.now_track() } else { None };
@@ -1996,9 +2407,9 @@ impl TishoraApp {
 
 // ------------------------------------------------------------------ интерфейс в стиле веб-версии
 
-const SIDEBAR_W: f32 = 256.0;
-const TOPBAR_H: f32 = 62.0;
-const PLAYER_H: f32 = 94.0;
+const SIDEBAR_W: f32 = 236.0;
+const TOPBAR_H: f32 = 58.0;
+const PLAYER_H: f32 = 84.0;
 
 // Глифы Segoe Fluent Icons / Segoe MDL2 Assets (есть в Windows 10 и 11).
 const IC_HOME: &str = "\u{E80F}";
@@ -2203,6 +2614,17 @@ fn paint_tex(p: &egui::Painter, tex: &TextureHandle, rect: Rect) {
     p.image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
 }
 
+/// Логотип Tishora: фирменный знак (наклонная «T» с дугами) — без фона, рамки и кольца.
+/// Белая текстура знака тонируется цветом текста темы.
+fn draw_logo(p: &egui::Painter, mark: &TextureHandle, rect: Rect, tint: Color32) {
+    let s = rect.width().min(rect.height());
+    if s <= 1.0 {
+        return;
+    }
+    let mr = Rect::from_center_size(rect.center(), vec2(s, s));
+    p.image(mark.id(), mr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+}
+
 fn fmt_time(secs: f64) -> String {
     if !secs.is_finite() || secs <= 0.0 {
         return "0:00".into();
@@ -2292,7 +2714,7 @@ fn paint_btn(
     let hk = ui.ctx().animate_bool_with_time(id.with("hov"), hov, 0.16);
     let mix_h = |a: Color32, b: Color32| mix(a, b, hk);
     let (fill, fg, stroke) = if !enabled {
-        (alpha(pal.text, 0.05), alpha(pal.text, 0.35), pal.border)
+        (alpha(pal.text, 0.02), pal.text3, pal.border)
     } else {
         match kind {
             BK::Primary => {
@@ -2302,13 +2724,17 @@ fn paint_btn(
                 let fg = opaque(pal.bg);
                 (mix_h(pal.text, mix(pal.text, fg, 0.14)), fg, Color32::TRANSPARENT)
             }
-            BK::Glass => (mix_h(pal.surface, pal.surface2), pal.text, mix_h(pal.border, pal.border_strong)),
+            BK::Glass => (
+                mix_h(pal.surface, mix(pal.surface, pal.text, 0.06)),
+                pal.text,
+                mix_h(pal.border, pal.border_strong),
+            ),
             BK::Ghost => (
-                alpha(pal.surface, hk),
+                mix(Color32::TRANSPARENT, alpha(pal.text, 0.028), hk),
                 mix_h(pal.text2, pal.text),
                 Color32::TRANSPARENT,
             ),
-            BK::Soft => (mix_h(pal.surface2, mix(pal.surface2, pal.accent, 0.14)), pal.text, Color32::TRANSPARENT),
+            BK::Soft => (mix_h(pal.surface2, mix(pal.surface2, pal.text, 0.06)), pal.text, Color32::TRANSPARENT),
             BK::Danger => (mix_h(hex(0xb95760), hex(0xc4666e)), Color32::WHITE, Color32::TRANSPARENT),
             BK::Yellow => (mix_h(hex(0xe8cd5a), hex(0xeed46a)), hex(0x1a1402), Color32::TRANSPARENT),
             BK::VkBlue => (mix_h(hex(0x5b8def), hex(0x4a7ee3)), Color32::WHITE, Color32::TRANSPARENT),
@@ -2351,9 +2777,9 @@ fn inline_btn(
     enabled: bool,
 ) -> bool {
     let font = f_sb(13.0);
-    let w = text_w(ui, label, font) + if glyph.is_some() { 23.0 } else { 0.0 } + 34.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
-    paint_btn(ui, pal, id, rect, label, glyph, kind, enabled, 13.0, 9).clicked()
+    let w = text_w(ui, label, font) + if glyph.is_some() { 22.0 } else { 0.0 } + 32.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(w, 34.0), Sense::hover());
+    paint_btn(ui, pal, id, rect, label, glyph, kind, enabled, 13.0, 8).clicked()
 }
 
 fn icon_button(
@@ -2372,12 +2798,13 @@ fn icon_button(
     let hv = ui.ctx().animate_bool_with_time(id.with("hv"), hov, 0.15);
     let p = ui.painter();
     if active {
-        p.rect_filled(rect, CornerRadius::same(8), alpha(pal.accent, 0.14 + 0.05 * hv));
-        if hv > 0.01 {
-            p.rect_filled(rect, CornerRadius::same(8), alpha(pal.accent, 0.08 * hv));
-        }
+        p.rect_filled(
+            rect,
+            CornerRadius::same(8),
+            mix(mix(pal.surface2, pal.accent, 0.16), mix(pal.surface2, pal.accent, 0.24), hv),
+        );
     } else if hv > 0.01 {
-        p.rect_filled(rect, CornerRadius::same(8), alpha(pal.surface2, 0.95 * hv));
+        p.rect_filled(rect, CornerRadius::same(8), alpha(pal.text, 0.014 * hv));
     }
     let col = if !enabled {
         alpha(pal.text, 0.25)
@@ -2402,7 +2829,7 @@ fn inline_pill(ui: &mut Ui, pal: &Palette, text: &str, on: bool, glyph: Option<&
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
     let p = ui.painter();
     let (fill, col) = if on {
-        (alpha(pal.accent, 0.14), mix(pal.accent, pal.text, 0.25))
+        (mix(pal.surface2, pal.accent, 0.22), pal.text)
     } else {
         (pal.surface2, pal.text2)
     };
@@ -2413,6 +2840,79 @@ fn inline_pill(ui: &mut Ui, pal: &Palette, text: &str, on: bool, glyph: Option<&
         x += 14.0;
     }
     p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, text, font, col);
+}
+
+/// Спокойный чип выбора: без рамок и градиентов; выбранный — мягкая
+/// тонированная подложка, остальные — только текст с лёгким наведением.
+fn chip(p: &egui::Painter, pal: &Palette, r: Rect, label: &str, font: FontId, selected: bool, hov: f32) {
+    let cr = CornerRadius::same(8);
+    if selected {
+        p.rect_filled(r, cr, mix(pal.surface2, pal.accent, 0.22));
+        p.rect(
+            r,
+            cr,
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, mix(pal.border, pal.accent, 0.55)),
+            StrokeKind::Inside,
+        );
+        p.text(r.center(), Align2::CENTER_CENTER, label, font, pal.text);
+    } else {
+        if hov > 0.01 {
+            p.rect_filled(r, cr, alpha(pal.text, 0.014 * hov));
+        }
+        p.text(r.center(), Align2::CENTER_CENTER, label, font, mix(pal.text2, pal.text, hov));
+    }
+}
+
+/// Чип с произвольным акцентом (secondary accent для характера, языка и VK).
+fn chip_accent(p: &egui::Painter, pal: &Palette, r: Rect, label: &str, font: FontId, selected: bool, hov: f32, accent: Color32) {
+    let cr = CornerRadius::same(8);
+    if selected {
+        p.rect_filled(r, cr, mix(pal.surface2, accent, 0.22));
+        p.rect(
+            r,
+            cr,
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, mix(pal.border, accent, 0.55)),
+            StrokeKind::Inside,
+        );
+        p.text(r.center(), Align2::CENTER_CENTER, label, font, pal.text);
+    } else {
+        if hov > 0.01 {
+            p.rect_filled(r, cr, alpha(pal.text, 0.014 * hov));
+        }
+        p.text(r.center(), Align2::CENTER_CENTER, label, font, mix(pal.text2, pal.text, hov));
+    }
+}
+
+/// Плоский переключатель-ползунок (вкл/выкл): вытянутая дорожка и круглый бегунок.
+/// Возвращает `true`, если состояние изменилось кликом.
+fn toggle_switch(ui: &mut Ui, id: Id, pal: &Palette, on: &mut bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let k = ui.ctx().animate_bool_with_time(id.with("anim"), *on, 0.14);
+    let p = ui.painter();
+    let track_fill = mix(pal.surface3, pal.accent, k);
+    let track_stroke = mix(pal.border_strong, pal.accent, k);
+    p.rect(
+        rect,
+        CornerRadius::same(11),
+        track_fill,
+        Stroke::new(1.0, track_stroke),
+        StrokeKind::Inside,
+    );
+    let cx = rect.left() + 11.0 + (rect.width() - 22.0) * k;
+    p.circle_filled(pos2(cx, rect.center().y), 7.0, mix(pal.text2, pal.on_accent, k));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
 }
 
 fn draw_slider(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, frac: f32, show_thumb: bool) -> (Response, f32) {
@@ -2601,6 +3101,7 @@ impl TishoraApp {
         if self.open_playlist.is_some() || self.view != v {
             self.nav_back.push((self.view, self.open_playlist.clone()));
             self.nav_fwd.clear();
+            self.view_enter = Instant::now();
         }
         if v == View::Home && (self.view != View::Home || self.open_playlist.is_some()) {
             self.home_enter = Instant::now();
@@ -2609,9 +3110,18 @@ impl TishoraApp {
         self.open_playlist = None;
     }
 
+    /// Открывает хаб «Настройки» сразу на нужной вкладке.
+    fn open_settings(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+        if self.view != View::Settings || self.open_playlist.is_some() {
+            self.go(View::Settings);
+        }
+    }
+
     fn open_playlist_nav(&mut self, pl: Playlist) {
         self.nav_back.push((self.view, self.open_playlist.clone()));
         self.nav_fwd.clear();
+        self.view_enter = Instant::now();
         self.open_playlist = Some(pl);
     }
 
@@ -2620,6 +3130,7 @@ impl TishoraApp {
             self.nav_fwd.push((self.view, self.open_playlist.clone()));
             self.view = v;
             self.open_playlist = pl;
+            self.view_enter = Instant::now();
             if self.view == View::Home && self.open_playlist.is_none() {
                 self.home_enter = Instant::now();
             }
@@ -2631,6 +3142,7 @@ impl TishoraApp {
             self.nav_back.push((self.view, self.open_playlist.clone()));
             self.view = v;
             self.open_playlist = pl;
+            self.view_enter = Instant::now();
             if self.view == View::Home && self.open_playlist.is_none() {
                 self.home_enter = Instant::now();
             }
@@ -2665,10 +3177,9 @@ impl TishoraApp {
             mask_corners(p, rect, radius as f32, under);
         }
         if label == "@logo" {
-            let s = rect.width().min(rect.height()) * 0.52;
+            let s = rect.width().min(rect.height()) * 0.72;
             let lr = Rect::from_center_size(rect.center(), vec2(s, s));
-            let logo = self.logo.clone();
-            paint_tex(&p2, &logo, lr);
+            draw_logo(&p2, &self.logo_mark, lr, self.pal.text);
         } else if let Some(pid) = label.strip_prefix("@pl:") {
             // Плейлист без обложки: логотип сервиса по центру градиентной плитки.
             let s = rect.width().min(rect.height()) * 0.34;
@@ -2676,8 +3187,9 @@ impl TishoraApp {
             if let Some(tex) = self.logos.get(pid).cloned() {
                 paint_tex(&p2, &tex, lr);
             } else {
-                let logo = self.logo.clone();
-                paint_tex(&p2, &logo, lr);
+                let ls = rect.width().min(rect.height()) * 0.58;
+                let lr = Rect::from_center_size(rect.center(), vec2(ls, ls));
+                draw_logo(&p2, &self.logo_mark, lr, self.pal.text);
             }
         } else if !label.is_empty() {
             let fs = (rect.width().min(rect.height()) * 0.22).clamp(10.0, 34.0);
@@ -2708,13 +3220,13 @@ impl TishoraApp {
         v.widgets.noninteractive.bg_fill = pal.surface;
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, pal.text);
-        v.widgets.inactive.bg_fill = alpha(pal.text, 0.16);
+        v.widgets.inactive.bg_fill = pal.surface2;
         v.widgets.inactive.weak_bg_fill = pal.surface2;
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border_strong);
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.text2);
-        v.widgets.hovered.bg_fill = alpha(pal.text, 0.28);
-        v.widgets.hovered.weak_bg_fill = pal.surface2;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, alpha(pal.accent, 0.5));
+        v.widgets.hovered.bg_fill = pal.surface3;
+        v.widgets.hovered.weak_bg_fill = pal.surface3;
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.border_strong);
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, pal.text);
         v.widgets.active.bg_fill = pal.accent;
         v.widgets.active.weak_bg_fill = pal.accent;
@@ -2722,7 +3234,7 @@ impl TishoraApp {
         // На залитой акцентом кнопке (в т.ч. выбранной вкладке) текст должен
         // контрастировать с акцентом, а не совпадать с ним по яркости.
         v.widgets.active.fg_stroke = Stroke::new(1.0, pal.on_accent);
-        v.selection.bg_fill = alpha(pal.accent, 0.35);
+        v.selection.bg_fill = alpha(pal.accent, 0.22);
         v.selection.stroke = Stroke::new(1.0, pal.accent);
         style.visuals = v;
         style.spacing.item_spacing = vec2(8.0, 8.0);
@@ -2746,15 +3258,16 @@ impl TishoraApp {
     fn titlebar(&mut self, ctx: &egui::Context) {
         let pal = self.pal;
         let mut goto_update = false;
+        let title_fill = self.chrome(mix(pal.bg, pal.bg2, 0.35), 0.80);
         egui::TopBottomPanel::top("titlebar")
             .exact_height(36.0)
-            .frame(Frame::new().fill(mix(pal.bg, pal.bg2, 0.35)))
+            .frame(Frame::new().fill(title_fill))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let p = ui.painter().clone();
-                p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, alpha(pal.text, 0.05)));
-                let lr = Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - 10.0), vec2(20.0, 20.0));
-                paint_tex(&p, &self.logo, lr);
+                p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, alpha(pal.text, 0.016)));
+                let lr = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 12.0), vec2(24.0, 24.0));
+                draw_logo(&p, &self.logo_mark, lr, pal.text);
                 p.text(pos2(rect.left() + 38.0, rect.center().y), Align2::LEFT_CENTER, "Tishora", f_sb(13.5), pal.text);
                 p.text(
                     pos2(rect.left() + 96.0, rect.center().y + 0.5),
@@ -2840,76 +3353,70 @@ impl TishoraApp {
         let mut go: Option<View> = None;
         let mut pl_open: Option<Playlist> = None;
         let pls = self.store.all_playlists();
-        let connected: Vec<&'static str> = self.store.connected_ids();
         let liked_count = self.store.state.liked.len();
-        let mut current_pl: Option<String> = self.open_playlist.as_ref().map(|p| p.id.clone());
+        let current_pl: Option<String> = self.open_playlist.as_ref().map(|p| p.id.clone());
+        // Четыре основных раздела: остальное живёт внутри «Библиотеки» и «Настроек».
         let nav = [
             (View::Home, IC_HOME, "Главная"),
             (View::Wave, IC_SPARKLES, "Моя волна"),
             (View::Search, IC_SEARCH, "Поиск"),
             (View::Library, IC_LIBRARY, "Библиотека"),
-            (View::Liked, IC_HEART_O, "Мне нравится"),
-            (View::Local, IC_FOLDER, "Локальные файлы"),
         ];
+        let nav_active: Option<usize> = if current_pl.is_some() {
+            None
+        } else {
+            nav.iter().position(|(v, _, _)| {
+                self.view == *v
+                    || (*v == View::Library
+                        && matches!(self.view, View::Liked | View::Recent | View::Local))
+            })
+        };
+        let side_fill = self.chrome(pal.bg2, 0.78);
         egui::SidePanel::left("sidebar")
             .exact_width(SIDEBAR_W)
             .resizable(false)
-            .frame(Frame::new().fill(pal.bg2))
+            .frame(Frame::new().fill(side_fill))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let p = ui.painter().clone();
+                // Тонкая вертикальная линия вместо стеклянных кромок и бликов.
                 p.line_segment(
                     [pos2(rect.right() - 0.5, rect.top()), pos2(rect.right() - 0.5, rect.bottom())],
-                    Stroke::new(1.0, pal.border),
+                    Stroke::new(1.0, alpha(pal.text, 0.016)),
                 );
-                let left = rect.left() + 14.0;
-                let right = rect.right() - 14.0;
-                let mut y = rect.top() + 18.0;
+                let left = rect.left() + 12.0;
+                let right = rect.right() - 12.0;
+                let y = rect.top() + 16.0;
 
-                // Бренд
-                let brand_r = Rect::from_min_size(pos2(left, y), vec2(right - left, 34.0));
-                let brand = ui.interact(brand_r, Id::new("side-brand"), Sense::click());
-                paint_tex(&p, &self.logo, Rect::from_min_size(pos2(left + 6.0, y + 1.0), vec2(30.0, 30.0)));
-                p.text(pos2(left + 46.0, y + 16.0), Align2::LEFT_CENTER, "Tishora", f_bold(20.0), pal.text);
-                if brand.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if brand.clicked() {
-                    go = Some(View::Home);
-                }
-                y += 34.0 + 20.0;
-
-                // Навигация
+                // Навигация: плоские строки; активный пункт — мягкая подложка и акцентная иконка.
+                let item_h = 36.0f32;
+                let pitch = 38.0f32;
                 for (i, (v, ic, label)) in nav.iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(left, y), vec2(right - left, 38.0));
+                    let r = Rect::from_min_size(pos2(left, y + i as f32 * pitch), vec2(right - left, item_h));
                     let resp = ui.interact(r, Id::new(("side-nav", i)), Sense::click());
-                    let active = current_pl.is_none() && self.view == *v;
+                    let active = nav_active == Some(i);
+                    let hv = ui.ctx().animate_bool_with_time(Id::new(("side-nav-hv", i)), resp.hovered(), 0.14);
                     if active {
-                        p.rect_filled(r, CornerRadius::same(8), pal.surface2);
-                    } else if resp.hovered() {
-                        p.rect_filled(r, CornerRadius::same(8), pal.surface);
+                        p.rect_filled(r, CornerRadius::same(8), alpha(pal.text, 0.022));
+                    } else if hv > 0.01 {
+                        p.rect_filled(r, CornerRadius::same(8), alpha(pal.text, 0.010 * hv));
                     }
+                    let col = if active { pal.text } else { mix(pal.text2, pal.text, hv) };
                     icon(
                         &p,
-                        pos2(r.left() + 19.0, r.center().y),
-                        16.5,
+                        pos2(r.left() + 18.0, r.center().y),
+                        16.0,
                         ic,
-                        if active { pal.accent } else if resp.hovered() { pal.text } else { pal.text2 },
+                        if active { pal.accent } else { col },
                     );
-                    p.text(
-                        pos2(r.left() + 38.0, r.center().y),
-                        Align2::LEFT_CENTER,
-                        *label,
-                        f_sb(13.5),
-                        if active || resp.hovered() { pal.text } else { pal.text2 },
-                    );
-                    if *v == View::Liked && liked_count > 0 {
+                    p.text(pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, *label, f_sb(13.0), col);
+                    if *v == View::Library && liked_count > 0 {
                         p.text(
-                            pos2(r.right() - 10.0, r.center().y),
+                            pos2(r.right() - 12.0, r.center().y),
                             Align2::RIGHT_CENTER,
                             liked_count.to_string(),
                             f_rg(11.5),
-                            text3(&pal),
+                            if active { pal.text2 } else { text3(&pal) },
                         );
                     }
                     if resp.hovered() {
@@ -2918,130 +3425,131 @@ impl TishoraApp {
                     if resp.clicked() {
                         go = Some(*v);
                     }
-                    y += 40.0;
                 }
-                y += 6.0;
+                let y = y + nav.len() as f32 * pitch + 12.0;
 
-                // Нижние карточки
-                let foot_y = rect.bottom() - 12.0 - 94.0;
-                let mid_bottom = foot_y - 12.0;
-                let mid_rect = Rect::from_min_max(pos2(rect.left() + 8.0, y), pos2(rect.right() - 8.0, mid_bottom));
-                let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(mid_rect));
-                ScrollArea::vertical()
-                    .id_salt("side-scroll")
-                    .auto_shrink([false, false])
-                    .show(&mut scroll_ui, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
-                        ui.set_width(ui.available_width());
-                        // Compact provider accordions instead of one always-visible
-                        // navigation row per playlist.
-                        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-                        let sp = ui.painter().clone();
-                        sp.text(pos2(hr.left() + 8.0, hr.center().y + 1.0), Align2::LEFT_CENTER, "Плейлисты", f_sb(11.5), text3(&pal));
-                        let plus_r = Rect::from_center_size(pos2(hr.right() - 17.0, hr.center().y), vec2(24.0, 24.0));
-                        if icon_button(ui, Id::new("side-newpl"), plus_r, IC_PLUS, 12.5, &pal, false, true).clicked() {
-                            go = Some(View::Library);
-                        }
-                        ui.add_space(3.0);
-                        for (sid, title) in [("yandex", "Яндекс Плейлисты"), ("vk", "VK Плейлисты"), ("spotify", "Spotify Плейлисты")] {
-                            let service_playlists: Vec<&Playlist> = pls.iter().filter(|pl| pl.provider == sid).collect();
-                            if service_playlists.is_empty() && !self.has_service(sid) {
-                                continue;
+                // Плейлисты (прокручиваемая область до самого низа панели)
+                let mid_bottom = (rect.bottom() - 12.0).max(y);
+                if mid_bottom - y >= 8.0 {
+                    let mid_rect = Rect::from_min_max(
+                        pos2(rect.left() + 6.0, y),
+                        pos2(rect.right() - 6.0, mid_bottom),
+                    );
+                    let mut scroll_ui = ui.new_child(egui::UiBuilder::new().max_rect(mid_rect));
+                    ScrollArea::vertical()
+                        .id_salt("side-scroll")
+                        .auto_shrink([false, false])
+                        .show(&mut scroll_ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+                            ui.set_width(ui.available_width());
+                            let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+                            let sp = ui.painter().clone();
+                            sp.text(
+                                pos2(hr.left() + 6.0, hr.center().y + 1.0),
+                                Align2::LEFT_CENTER,
+                                "Плейлисты",
+                                f_sb(11.0),
+                                text3(&pal),
+                            );
+                            let plus_r = Rect::from_center_size(pos2(hr.right() - 15.0, hr.center().y), vec2(24.0, 24.0));
+                            if icon_button(ui, Id::new("side-newpl"), plus_r, IC_PLUS, 12.5, &pal, false, true).clicked() {
+                                go = Some(View::Library);
                             }
-                            let open = !self.collapsed_playlist_groups.contains(sid);
-                            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::click());
-                            if resp.hovered() { sp.rect_filled(r, CornerRadius::same(7), pal.surface); }
-                            icon(&sp, pos2(r.left() + 16.0, r.center().y), 10.0, if open { IC_CHEV_D } else { IC_CHEV_R }, pal.text2);
-                            if let Some(tex) = self.logos.get(sid) {
-                                paint_tex(&sp, tex, Rect::from_center_size(pos2(r.left() + 34.0, r.center().y), vec2(17.0, 17.0)));
-                            }
-                            sp.text(pos2(r.left() + 48.0, r.center().y), Align2::LEFT_CENTER, title, f_sb(12.0), if resp.hovered() { pal.text } else { pal.text2 });
-                            sp.text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, service_playlists.len().to_string(), f_rg(10.5), text3(&pal));
-                            if resp.clicked() {
-                                if open { self.collapsed_playlist_groups.insert(sid); }
-                                else { self.collapsed_playlist_groups.remove(sid); }
-                            }
-                            if open {
-                                for pl in service_playlists {
-                                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::click());
-                                    if !ui.is_rect_visible(r) { continue; }
-                                    let active = current_pl.as_deref() == Some(pl.id.as_str());
-                                    if active { sp.rect_filled(r, CornerRadius::same(7), pal.surface2); }
-                                    else if resp.hovered() { sp.rect_filled(r, CornerRadius::same(7), pal.surface); }
-                                    let title = ellipsize(ui, &pl.title, &f_rg(12.5), r.width() - 54.0);
-                                    sp.text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, title, f_rg(12.5), if active || resp.hovered() { pal.text } else { pal.text2 });
-                                    if resp.hovered() { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
-                                    if resp.clicked() { pl_open = Some(pl.clone()); }
+                            ui.add_space(2.0);
+                            for (sid, title) in [
+                                ("yandex", "Яндекс Плейлисты"),
+                                ("vk", "VK Плейлисты"),
+                                ("spotify", "Spotify Плейлисты"),
+                            ] {
+                                let service_playlists: Vec<&Playlist> =
+                                    pls.iter().filter(|pl| pl.provider == sid).collect();
+                                if service_playlists.is_empty() && !self.has_service(sid) {
+                                    continue;
+                                }
+                                let open = !self.collapsed_playlist_groups.contains(sid);
+                                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                                if !ui.is_rect_visible(r) {
+                                    continue;
+                                }
+                                if resp.hovered() {
+                                    sp.rect_filled(r, CornerRadius::same(7), alpha(pal.text, 0.012));
+                                }
+                                icon(
+                                    &sp,
+                                    pos2(r.left() + 12.0, r.center().y),
+                                    9.5,
+                                    if open { IC_CHEV_D } else { IC_CHEV_R },
+                                    text3(&pal),
+                                );
+                                if let Some(tex) = self.logos.get(sid) {
+                                    paint_tex(
+                                        &sp,
+                                        tex,
+                                        Rect::from_center_size(pos2(r.left() + 29.0, r.center().y), vec2(16.0, 16.0)),
+                                    );
+                                }
+                                sp.text(
+                                    pos2(r.left() + 43.0, r.center().y),
+                                    Align2::LEFT_CENTER,
+                                    title,
+                                    f_sb(11.5),
+                                    if resp.hovered() { pal.text } else { pal.text2 },
+                                );
+                                sp.text(
+                                    pos2(r.right() - 8.0, r.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    service_playlists.len().to_string(),
+                                    f_rg(10.5),
+                                    text3(&pal),
+                                );
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if resp.clicked() {
+                                    if open {
+                                        self.collapsed_playlist_groups.insert(sid);
+                                    } else {
+                                        self.collapsed_playlist_groups.remove(sid);
+                                    }
+                                }
+                                if open {
+                                    for pl in service_playlists {
+                                        let (r, resp) =
+                                            ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                                        if !ui.is_rect_visible(r) {
+                                            continue;
+                                        }
+                                        let active = current_pl.as_deref() == Some(pl.id.as_str());
+                                        if active {
+                                            sp.rect_filled(r, CornerRadius::same(7), alpha(pal.text, 0.022));
+                                        } else if resp.hovered() {
+                                            sp.rect_filled(r, CornerRadius::same(7), alpha(pal.text, 0.012));
+                                        }
+                                        let title = ellipsize(ui, &pl.title, &f_rg(12.5), (r.width() - 46.0).max(30.0));
+                                        sp.text(
+                                            pos2(r.left() + 24.0, r.center().y),
+                                            Align2::LEFT_CENTER,
+                                            title,
+                                            if active { f_sb(12.5) } else { f_rg(12.5) },
+                                            if active {
+                                                pal.text
+                                            } else if resp.hovered() {
+                                                mix(pal.text2, pal.text, 0.7)
+                                            } else {
+                                                pal.text2
+                                            },
+                                        );
+                                        if resp.hovered() {
+                                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                        }
+                                        if resp.clicked() {
+                                            pl_open = Some(pl.clone());
+                                        }
+                                    }
                                 }
                             }
-                        }
-                        // Сервисы
-                        ui.add_space(12.0);
-                        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-                        let sp = ui.painter().clone();
-                        sp.text(pos2(hr.left() + 8.0, hr.center().y), Align2::LEFT_CENTER, "Сервисы", f_sb(11.5), text3(&pal));
-                        ui.add_space(3.0);
-                        for (sid, sname) in [("spotify", "Spotify"), ("yandex", "Яндекс"), ("vk", "VK")] {
-                            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 33.0), Sense::click());
-                            if !ui.is_rect_visible(r) {
-                                continue;
-                            }
-                            if resp.hovered() {
-                                sp.rect_filled(r, CornerRadius::same(8), pal.surface);
-                            }
-                            let ir = Rect::from_min_size(pos2(r.left() + 8.0, r.center().y - 12.0), vec2(24.0, 24.0));
-                            sp.rect_filled(ir, CornerRadius::same(7), mix(pal.surface2, prov_tint(sid), 0.22));
-                            if let Some(tex) = self.logos.get(sid) {
-                                paint_tex(&sp, tex, ir.shrink(4.0));
-                            }
-                            sp.text(
-                                pos2(r.left() + 40.0, r.center().y),
-                                Align2::LEFT_CENTER,
-                                sname,
-                                f_rg(13.0),
-                                if resp.hovered() { pal.text } else { pal.text2 },
-                            );
-                            let on = connected.contains(&sid);
-                            sp.circle_filled(
-                                pos2(r.right() - 15.0, r.center().y),
-                                3.0,
-                                if on { green_on() } else { alpha(pal.text, 0.18) },
-                            );
-                            if resp.hovered() {
-                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            if resp.clicked() {
-                                go = Some(View::Services);
-                            }
-                        }
-                    });
-
-                // Нижние ссылки
-                p.line_segment([pos2(left, foot_y), pos2(right, foot_y)], Stroke::new(1.0, pal.border));
-                let foot_items: [(View, &str, &str, String, &str); 2] = [
-                    (View::Versions, IC_SPARKLES, "Что нового", format!("Версия {}", APP_VERSION), ""),
-                    (View::Settings, IC_PALETTE, "Студия тем", "Цвет и оформление".into(), ""),
-                ];
-                for (i, (v, ic, title, small, _)) in foot_items.iter().enumerate() {
-                    let r = Rect::from_min_size(pos2(left - 6.0, foot_y + 8.0 + i as f32 * 44.0), vec2(right - left + 12.0, 42.0));
-                    let resp = ui.interact(r, Id::new(("side-foot", i)), Sense::click());
-                    if resp.hovered() {
-                        p.rect(r, CornerRadius::same(9), pal.surface, Stroke::new(1.0, pal.border), StrokeKind::Inside);
-                    }
-                    let ir = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 15.0), vec2(30.0, 30.0));
-                    p.rect_filled(ir, CornerRadius::same(7), pal.surface2);
-                    icon(&p, ir.center(), 14.5, ic, pal.text2);
-                    p.text(pos2(r.left() + 46.0, r.center().y - 8.0), Align2::LEFT_CENTER, *title, f_sb(12.5), pal.text);
-                    p.text(pos2(r.left() + 46.0, r.center().y + 7.5), Align2::LEFT_CENTER, small, f_rg(11.0), text3(&pal));
-                    icon(&p, pos2(r.right() - 14.0, r.center().y), 10.5, IC_CHEV_R, text3(&pal));
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        go = Some(*v);
-                    }
+                        });
                 }
-                let _ = &mut current_pl;
             });
         if let Some(pl) = pl_open {
             self.open_playlist_nav(pl);
@@ -3059,36 +3567,47 @@ impl TishoraApp {
         let pal = self.pal;
         let p = ui.painter().clone();
         let cy = bar.center().y;
-        let left = bar.left() + 28.0;
-        let right = bar.right() - 28.0;
+        // Плоская шапка: без капсул, бликов и рамок — только тонкая линия снизу.
+        p.line_segment(
+            [pos2(bar.left(), bar.bottom() - 0.5), pos2(bar.right(), bar.bottom() - 0.5)],
+            Stroke::new(1.0, alpha(pal.text, 0.016)),
+        );
+        let left = bar.left() + 18.0;
+        let right = bar.right() - 18.0;
 
         // Назад / вперёд
-        let back_r = Rect::from_min_size(pos2(left, cy - 17.0), vec2(34.0, 34.0));
-        if icon_button(ui, Id::new("tb-back"), back_r, IC_CHEV_L, 16.0, &pal, false, !self.nav_back.is_empty()).clicked() {
+        let back_r = Rect::from_min_size(pos2(left, cy - 15.0), vec2(30.0, 30.0));
+        if icon_button(ui, Id::new("tb-back"), back_r, IC_CHEV_L, 15.0, &pal, false, !self.nav_back.is_empty()).clicked() {
             self.back();
         }
-        let fwd_r = Rect::from_min_size(pos2(left + 34.0, cy - 17.0), vec2(34.0, 34.0));
-        if icon_button(ui, Id::new("tb-fwd"), fwd_r, IC_CHEV_R, 16.0, &pal, false, !self.nav_fwd.is_empty()).clicked() {
+        let fwd_r = Rect::from_min_size(pos2(left + 30.0, cy - 15.0), vec2(30.0, 30.0));
+        if icon_button(ui, Id::new("tb-fwd"), fwd_r, IC_CHEV_R, 15.0, &pal, false, !self.nav_fwd.is_empty()).clicked() {
             self.forward();
         }
 
-        // Правая группа — считаем ширину заранее, чтобы поиску осталось место
-        let theme_idx = THEMES.iter().position(|(id, _)| *id == self.store.state.theme).unwrap_or(0);
-        let theme_name = THEMES[theme_idx].1;
-        let pill_w = 20.0 + 10.0 + 7.0 + text_w(ui, theme_name, f_sb(12.5));
-        let update_w = self
-            .update
-            .info
-            .as_ref()
-            .map(|info| 18.0 + 16.0 + 6.0 + text_w(ui, &format!("Обновить до {}", info.version), f_sb(12.5)) + 8.0 + text_w(ui, &format!("v{}", info.version), f_sb(10.5)) + 18.0)
-            .unwrap_or(0.0);
-        let right_total = 32.0 + 4.0 + 34.0 + 2.0 + 34.0 + 2.0 + 34.0 + 2.0 + pill_w + 6.0 + if update_w > 0.0 { update_w + 8.0 } else { 0.0 };
-        let search_left = left + 76.0;
-        let search_w = (right - right_total - 16.0 - search_left).clamp(150.0, 340.0);
-        let search_r = Rect::from_min_size(pos2(search_left, cy - 18.0), vec2(search_w, 36.0));
-        rrect(&p, search_r, 8, pal.surface, pal.border);
-        icon(&p, pos2(search_r.left() + 16.0, cy), 14.0, IC_SEARCH, text3(&pal));
-        let edit_rect = Rect::from_min_max(pos2(search_r.left() + 32.0, search_r.top() + 1.0), pos2(search_r.right() - 56.0, search_r.bottom() - 1.0));
+        // Правая группа: очередь и единственная кнопка «Настройки».
+        let set_label = "Настройки";
+        let set_font = f_sb(12.5);
+        let set_tw = text_w(ui, set_label, set_font.clone());
+        let set_w = 12.0 + 14.0 + 7.0 + set_tw + 12.0;
+        let queue_w = 32.0;
+        let right_total = queue_w + 6.0 + set_w;
+
+        // Поиск: мягкая заливка без рамки.
+        let search_left = left + 30.0 * 2.0 + 14.0;
+        let search_w = (right - right_total - 16.0 - search_left).clamp(140.0, 360.0);
+        let search_r = Rect::from_min_size(pos2(search_left, cy - 16.0), vec2(search_w, 32.0));
+        let search_fill = if pal.dark {
+            alpha(Color32::WHITE, 0.028)
+        } else {
+            alpha(pal.text, 0.028)
+        };
+        p.rect_filled(search_r, CornerRadius::same(9), search_fill);
+        icon(&p, pos2(search_r.left() + 13.0, cy), 13.5, IC_SEARCH, text3(&pal));
+        let edit_rect = Rect::from_min_max(
+            pos2(search_r.left() + 28.0, search_r.top() + 1.0),
+            pos2(search_r.right() - 48.0, search_r.bottom() - 1.0),
+        );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_rect));
         child.with_layout(Layout::left_to_right(Align::Center), |ui| {
             let te = TextEdit::singleline(&mut self.query)
@@ -3098,7 +3617,7 @@ impl TishoraApp {
                 .font(f_rg(13.0))
                 .desired_width(edit_rect.width())
                 .vertical_align(Align::Center)
-                .margin(Margin::symmetric(0, 8));
+                .margin(Margin::symmetric(0, 6));
             let resp = ui.add(te);
             if resp.changed() && self.view != View::Search {
                 self.go(View::Search);
@@ -3108,117 +3627,77 @@ impl TishoraApp {
             }
         });
         // Подсказка Ctrl K
-        let kbd_font = f_sb(10.0);
-        let kw = text_w(ui, "Ctrl K", kbd_font.clone()) + 12.0;
+        let kbd_font = f_rg(10.5);
+        let kw = text_w(ui, "Ctrl K", kbd_font.clone()) + 10.0;
         let kbd_r = Rect::from_center_size(pos2(search_r.right() - 8.0 - kw / 2.0, cy), vec2(kw, 18.0));
-        p.rect(kbd_r, CornerRadius::same(5), pal.surface2, Stroke::new(1.0, pal.border), StrokeKind::Inside);
+        p.rect(
+            kbd_r,
+            CornerRadius::same(5),
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, alpha(pal.text, 0.045)),
+            StrokeKind::Inside,
+        );
         p.text(kbd_r.center(), Align2::CENTER_CENTER, "Ctrl K", kbd_font, text3(&pal));
 
-        // Правая группа
-        let mut rx = right;
-        // Аватар
-        rx -= 32.0;
-        let av_r = Rect::from_min_size(pos2(rx, cy - 16.0), vec2(32.0, 32.0));
-        let av = ui.interact(av_r, Id::new("tb-avatar"), Sense::click());
-        rrect(&p, av_r, 8, if av.hovered() { mix(pal.surface2, pal.text, 0.06) } else { pal.surface2 }, pal.border);
-        let av_letter = self
-            .store
-            .providers
-            .yandex_lib
-            .user
-            .as_ref()
-            .map(|u| if !u.name.is_empty() { u.name.clone() } else { u.login.clone() })
-            .or_else(|| self.store.providers.vk_lib.user.as_ref().map(|u| u.name.clone()))
-            .or_else(|| self.store.providers.spotify_lib.user.as_ref().map(|u| u.name.clone()))
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| first_letter(&s))
-            .unwrap_or_else(|| "T".into());
-        p.text(av_r.center(), Align2::CENTER_CENTER, av_letter, f_sb(12.5), pal.text);
-        if av.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if av.clicked() {
-            self.go(View::Settings);
-        }
-        rx -= 4.0;
-        // Настройки
-        rx -= 34.0;
-        if icon_button(ui, Id::new("tb-settings"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_SETTINGS, 16.0, &pal, self.view == View::Settings && self.open_playlist.is_none(), true).clicked() {
-            self.go(View::Settings);
-        }
-        rx -= 2.0;
+        let rx0 = right - right_total;
         // Очередь → экран «Сейчас играет»
-        rx -= 34.0;
-        if icon_button(ui, Id::new("tb-queue"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_QUEUE, 16.0, &pal, false, true).clicked() {
+        let q_r = Rect::from_min_size(pos2(rx0, cy - 16.0), vec2(queue_w, 32.0));
+        if icon_button(ui, Id::new("tb-queue"), q_r, IC_QUEUE, 15.5, &pal, self.now_playing, true).clicked() {
             self.now_playing = true;
         }
-        rx -= 2.0;
-        // Студия тем
-        rx -= 34.0;
-        if icon_button(ui, Id::new("tb-palette"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_PALETTE, 16.0, &pal, false, true).clicked() {
-            self.go(View::Settings);
+        // Единственная кнопка «Настройки» в приложении — шестерёнка с подписью.
+        let s_r = Rect::from_min_size(pos2(rx0 + queue_w + 6.0, cy - 16.0), vec2(set_w, 32.0));
+        let s_id = Id::new("tb-settings");
+        let s_resp = ui.interact(s_r, s_id, Sense::click());
+        let s_hv = ui.ctx().animate_bool_with_time(s_id.with("hv"), s_resp.hovered(), 0.14);
+        let s_active = self.view == View::Settings && self.open_playlist.is_none();
+        if s_active {
+            p.rect_filled(s_r, CornerRadius::same(9), mix(pal.surface2, pal.accent, 0.22));
+        } else if s_hv > 0.01 {
+            p.rect_filled(s_r, CornerRadius::same(9), alpha(pal.text, 0.014 * s_hv));
         }
-        rx -= 2.0;
-        // Пилюля темы
-        rx -= pill_w;
-        let pill_r = Rect::from_min_size(pos2(rx, cy - 17.0), vec2(pill_w, 34.0));
-        let pill = ui.interact(pill_r, Id::new("tb-theme-pill"), Sense::click());
-        rrect(&p, pill_r, 8, if pill.hovered() { pal.surface2 } else { pal.surface }, pal.border);
-        p.circle_filled(pos2(pill_r.left() + 15.0, cy), 5.0, pal.accent);
-        p.text(pos2(pill_r.left() + 27.0, cy), Align2::LEFT_CENTER, theme_name, f_sb(12.5), pal.text);
-        if pill.hovered() {
+        let sx0 = s_r.left() + 12.0;
+        let s_col = if s_active {
+            mix(pal.accent, pal.text, 0.35)
+        } else {
+            mix(pal.text2, pal.text, s_hv)
+        };
+        icon(&p, pos2(sx0 + 7.0, cy), 14.0, IC_SETTINGS, if s_active { pal.accent } else { s_col });
+        p.text(pos2(sx0 + 21.0, cy), Align2::LEFT_CENTER, set_label, set_font, s_col);
+        if self.update.info.is_some() {
+            p.circle_filled(pos2(s_r.left() + 9.0, s_r.top() + 8.0), 3.0, pal.accent);
+        }
+        if s_resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        if pill.clicked() {
-            let next = THEMES[(theme_idx + 1) % THEMES.len()].0;
-            self.store.state.theme = next.to_string();
-            self.store.save();
-        }
-        rx -= 6.0;
-        // Кнопка обновления (если есть)
-        if let Some(info) = self.update.info.clone() {
-            rx -= update_w;
-            let ur = Rect::from_min_size(pos2(rx, cy - 17.0), vec2(update_w, 34.0));
-            let label = format!("Обновить до {}", info.version);
-            let mut total_w = 0.0;
-            let f1 = f_sb(12.5);
-            let f2 = f_sb(10.5);
-            let ver = format!("v{}", info.version);
-            total_w += 16.0 + 6.0 + text_w(ui, &label, f1.clone()) + 8.0 + text_w(ui, &ver, f2.clone());
-            let x0 = ur.center().x - total_w / 2.0;
-            let resp = ui.interact(ur, Id::new("tb-update"), Sense::click());
-            p.rect_filled(ur, CornerRadius::same(8), if resp.hovered() { mix(pal.accent, pal.text, 0.12) } else { pal.accent });
-            icon(&p, pos2(x0 + 8.0, cy), 14.0, IC_DOWNLOAD, pal.on_accent);
-            let tx = x0 + 16.0 + 6.0;
-            p.text(pos2(tx, cy), Align2::LEFT_CENTER, &label, f1, pal.on_accent);
-            let vx = tx + text_w(ui, &label, f_sb(12.5)) + 8.0;
-            p.text(pos2(vx, cy), Align2::LEFT_CENTER, &ver, f2, alpha(pal.on_accent, 0.7));
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if resp.clicked() {
-                self.update_dialog = true;
-            }
+        if s_resp.clicked() {
+            let tab = self.settings_tab;
+            self.open_settings(tab);
         }
     }
 
     fn player_bar(&mut self, ctx: &egui::Context) {
         let pal = self.pal;
         let track = self.now_track();
-        let cbar = mix(pal.bg, pal.bg2, 0.82);
+        let bar_fill = self.chrome(pal.bg2, 0.84);
         egui::TopBottomPanel::bottom("player")
             .exact_height(PLAYER_H)
-            .frame(Frame::new().fill(cbar))
+            .frame(Frame::new().fill(bar_fill))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let p = ui.painter().clone();
-                p.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, pal.border));
+                // Тонкая линия сверху отделяет плеер от контента.
+                p.line_segment(
+                    [pos2(rect.left(), rect.top() + 0.5), pos2(rect.right(), rect.top() + 0.5)],
+                    Stroke::new(1.0, alpha(pal.text, 0.018)),
+                );
                 let cy = rect.center().y;
                 let cx = rect.center().x;
+                let under = pal.bg2;
 
                 // ---------------- слева: обложка, название, лайк
                 let left_end = (cx - 216.0).max(rect.left() + 220.0);
-                let cover_r = Rect::from_min_size(pos2(rect.left() + 24.0, cy - 23.0), vec2(46.0, 46.0));
+                let cover_r = Rect::from_min_size(pos2(rect.left() + 24.0, cy - 22.0), vec2(44.0, 44.0));
                 let (title, artist, cover_url, tint, letter) = match &track {
                     Some(t) => (
                         t.title.clone(),
@@ -3229,9 +3708,8 @@ impl TishoraApp {
                     ),
                     None => ("Tishora".to_string(), "Выберите трек".to_string(), String::new(), Color32::TRANSPARENT, "@logo".to_string()),
                 };
-                let cbar = cbar;
-                self.draw_cover(&p, cover_r, 7, &cover_url, tint, &letter, cbar);
-                let cov_resp = ui.interact(Rect::from_min_size(pos2(rect.left() + 16.0, cy - 31.0), vec2(62.0, 62.0)), Id::new("pb-cover"), Sense::click());
+                self.draw_cover(&p, cover_r, 6, &cover_url, tint, &letter, under);
+                let cov_resp = ui.interact(Rect::from_min_size(pos2(rect.left() + 16.0, cy - 30.0), vec2(60.0, 60.0)), Id::new("pb-cover"), Sense::click());
                 if cov_resp.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
@@ -3243,24 +3721,23 @@ impl TishoraApp {
                 let title_font = f_sb(13.5);
                 let title_fit = ellipsize(ui, &title, &title_font, text_max - 26.0);
                 p.text(pos2(tx, cy - 9.0), Align2::LEFT_CENTER, &title_fit, title_font.clone(), pal.text);
-                if track.is_some() {
-                    let tw = text_w(ui, &title_fit, title_font) + 6.0;
-                    if tw + 24.0 < text_max {
-                        let hq = Rect::from_min_size(pos2(tx + tw, cy - 16.0), vec2(22.0, 13.0));
-                        p.rect(hq, CornerRadius::same(4), Color32::TRANSPARENT, Stroke::new(1.0, alpha(pal.text, 0.25)), StrokeKind::Inside);
-                        p.text(hq.center(), Align2::CENTER_CENTER, "HQ", f_sb(8.0), text3(&pal));
-                    }
-                }
                 let artist_fit = ellipsize(ui, &artist, &f_rg(12.0), text_max);
                 p.text(pos2(tx, cy + 10.0), Align2::LEFT_CENTER, artist_fit, f_rg(12.0), pal.text2);
                 if let Some(t) = &track {
                     let liked = self.store.is_liked(&t.id);
                     let hr = Rect::from_center_size(pos2(left_end - 14.0, cy), vec2(32.0, 32.0));
                     let hresp = ui.interact(hr, Id::new("pb-like"), Sense::click());
-                    if hresp.hovered() {
-                        p.rect_filled(hr, CornerRadius::same(8), pal.surface2);
+                    let hhv = ui.ctx().animate_bool_with_time(Id::new("pb-like-hv"), hresp.hovered(), 0.14);
+                    if hhv > 0.01 {
+                        p.rect_filled(hr, CornerRadius::same(8), alpha(pal.text, 0.014 * hhv));
                     }
-                    icon(&p, hr.center(), 16.0, if liked { IC_HEART } else { IC_HEART_O }, if liked { heart_col() } else if hresp.hovered() { pal.text } else { pal.text2 });
+                    icon(
+                        &p,
+                        hr.center(),
+                        16.0,
+                        if liked { IC_HEART } else { IC_HEART_O },
+                        if liked { heart_col() } else { mix(pal.text2, pal.text, hhv) },
+                    );
                     if hresp.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
@@ -3349,14 +3826,14 @@ impl TishoraApp {
                     self.audio.send(AudioCmd::Seek(t));
                 }
 
-                // ---------------- справа: текст, очередь, громкость, полноэкранный режим
-                let mut rx = rect.right() - 24.0;
+                // ---------------- справа: громкость и разворачивание на весь экран
+                let mut rx = rect.right() - 22.0;
                 rx -= 34.0;
                 if icon_button(ui, Id::new("pb-full"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_FULLSCREEN, 15.5, &pal, false, true).clicked() {
                     self.now_playing = true;
                 }
                 // громкость
-                let vol_w = 72.0_f32.min((rx - (cx + half + 12.0) - 90.0).max(36.0));
+                let vol_w = 84.0_f32.min((rx - (cx + half + 12.0) - 84.0).max(36.0));
                 let vol_r = Rect::from_min_size(pos2(rx - 8.0 - vol_w, cy - 14.0), vec2(vol_w, 28.0));
                 let (vresp, nvf) = draw_slider(ui, &pal, Id::new("pb-vol"), vol_r, if self.store.state.muted { 0.0 } else { self.store.state.volume }, true);
                 if vresp.dragged() || vresp.clicked() {
@@ -3375,16 +3852,6 @@ impl TishoraApp {
                     let v = if self.store.state.muted { 0.0 } else { self.store.state.volume };
                     self.audio.send(AudioCmd::SetVolume(v));
                     self.store.save();
-                }
-                rx -= 2.0;
-                rx -= 34.0;
-                if icon_button(ui, Id::new("pb-queue"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_QUEUE, 16.0, &pal, false, true).clicked() {
-                    self.now_playing = true;
-                }
-                rx -= 2.0;
-                rx -= 34.0;
-                if icon_button(ui, Id::new("pb-lyrics"), Rect::from_min_size(pos2(rx, cy - 17.0), vec2(34.0, 34.0)), IC_MIC, 16.0, &pal, false, true).clicked() {
-                    self.now_playing = true;
                 }
             });
     }
@@ -3588,9 +4055,9 @@ impl TishoraApp {
             let hr = ui.interact(heart_r, id.with("like"), Sense::click());
             let p = ui.painter().clone();
             let fill = if current {
-                alpha(pal.accent, 0.08)
+                alpha(pal.accent, 0.045)
             } else if resp.hovered() || hr.hovered() {
-                pal.surface
+                if pal.dark { alpha(pal.text, 0.018) } else { alpha(pal.text, 0.045) }
             } else {
                 Color32::TRANSPARENT
             };
@@ -3839,7 +4306,7 @@ impl TishoraApp {
         let x0 = r.center().x - total / 2.0;
         {
             let p = ui.painter();
-            paint_tex(p, &self.logo, Rect::from_min_size(pos2(x0, r.center().y - 14.0), vec2(28.0, 28.0)));
+            draw_logo(p, &self.logo_mark, Rect::from_min_size(pos2(x0, r.center().y - 14.0), vec2(28.0, 28.0)), pal.text);
             p.text(pos2(x0 + 37.0, r.center().y), Align2::LEFT_CENTER, "Tishora", brand_font, pal.text);
         }
         ui.add_space(36.0);
@@ -3938,7 +4405,7 @@ impl TishoraApp {
         }
 
         if go_services {
-            self.go(View::Services);
+            self.open_settings(SettingsTab::Integrations);
         }
     }
 
@@ -4087,26 +4554,60 @@ impl TishoraApp {
         let source_options = [
             ("yandex", "Яндекс · Моя волна", self.has_service("yandex")),
             ("vk", "ВК · ВК Микс", self.has_service("vk")),
+            ("spotify", "Spotify · Подборка", self.has_service("spotify")),
         ];
+        let pal = self.pal;
         let mut source_pick = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Источник волны").font(f_sb(12.0)));
+        {
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+            let p = ui.painter().clone();
+            let mut x = row.left() + 2.0;
+            let lbl_font = f_rg(12.0);
+            let lbl_w = text_w(ui, "Источник", lbl_font.clone());
+            p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, "Источник", lbl_font, text3(&pal));
+            x += lbl_w + 16.0;
+            let font = f_sb(12.5);
             for (provider, label, connected) in source_options {
-                let response = ui.add_enabled(
-                    connected,
-                    egui::SelectableLabel::new(current_source == provider, label),
+                let lw = text_w(ui, label, font.clone());
+                let r = Rect::from_min_size(pos2(x, row.top() + 4.0), vec2(lw + 16.0, 28.0));
+                let resp = ui.interact(
+                    r,
+                    Id::new(("wave-source", provider)),
+                    if connected { Sense::click() } else { Sense::hover() },
                 );
-                if response.clicked() {
+                let hov = if connected {
+                    ui.ctx()
+                        .animate_bool_with_time(Id::new(("wave-source-hv", provider)), resp.hovered(), 0.14)
+                } else {
+                    0.0
+                };
+                let sel = current_source == provider;
+                let col = if !connected {
+                    alpha(pal.text, 0.11)
+                } else if sel {
+                    pal.text
+                } else {
+                    mix(pal.text2, pal.text, hov)
+                };
+                p.text(r.center(), Align2::CENTER_CENTER, label, font.clone(), col);
+                if sel && connected {
+                    let ur = Rect::from_center_size(pos2(r.center().x, r.bottom() - 1.0), vec2(lw, 2.0));
+                    p.rect_filled(ur, CornerRadius::same(1), pal.accent);
+                }
+                if resp.hovered() && connected {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if resp.clicked() && connected {
                     source_pick = Some(provider);
                 }
+                x += lw + 16.0 + 8.0;
             }
-        });
+        }
         if let Some(provider) = source_pick {
             self.store.state.wave_provider = provider.to_string();
             self.store.save();
             self.restart_wave_provider();
         }
-        let pal = self.pal;
         let w = ui.available_width();
         let time = ui.ctx().input(|i| i.time);
         let (tracks, genres, library_size) = {
@@ -4122,43 +4623,10 @@ impl TishoraApp {
         let playing = self.play.state == PlayState::Playing;
         let pad = 22.0;
         let inner_w = (w - pad * 2.0).max(200.0);
-        let gap = 8.0;
         let narrow = inner_w < 660.0;
-
-        // Настроения и занятия Rotor — чипы с переносом по строкам.
-        let mood_font = f_sb(12.5);
-        let mood_labels: Vec<&'static str> = wave::PRESETS.iter().map(|m| m.label).collect();
-        let mood_ws: Vec<f32> = mood_labels.iter().map(|l| text_w(ui, l, mood_font.clone()) + 28.0).collect();
-        let mood_rows = flow_rows(&mood_ws, inner_w, gap);
-
-        // Настройки «Характер» и «Язык» совпадают со значениями Rotor.
-        let pill_font = f_sb(12.0);
-        let pill_labels: Vec<&str> = wave::DIVERSITY.iter().map(|o| o.label).collect();
-        let pill_ws: Vec<f32> = pill_labels
-            .iter()
-            .map(|l| text_w(ui, l, pill_font.clone()) + 26.0)
-            .collect();
-        let pill_rows = flow_rows(&pill_ws, inner_w, gap);
-        let genre_font = f_sb(12.0);
-        let genre_ws: Vec<f32> = wave::GENRES
-            .iter()
-            .map(|g| text_w(ui, g.label, genre_font.clone()) + 26.0)
-            .collect();
-        let genre_rows = flow_rows(&genre_ws, inner_w, gap);
-        let vk_settings = self.vk_mix_settings.clone();
-        let vk_option_rows: Vec<Vec<Vec<(usize, f32)>>> = vk_settings
-            .iter()
-            .map(|category| {
-                let widths: Vec<f32> = category
-                    .options
-                    .iter()
-                    .map(|option| text_w(ui, &option.title, genre_font.clone()) + 26.0)
-                    .collect();
-                flow_rows(&widths, inner_w, gap)
-            })
-            .collect();
-        let moods_h = mood_rows.len() as f32 * 30.0
-            + mood_rows.len().saturating_sub(1) as f32 * gap;
+        let current_mix = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id);
+        let vk_loading = self.wave_loading.contains("vk") && current_source == "vk";
+        let vk_error = self.wave_errors.get("vk").cloned().filter(|_| current_source == "vk");
 
         // Превью подборки: до 6 треков в одну-две колонки.
         let cols = if inner_w >= 680.0 { 2 } else { 1 };
@@ -4174,42 +4642,20 @@ impl TishoraApp {
             prow_count as f32 * prow_h + (prow_count.saturating_sub(1)) as f32 * prow_gap
         };
 
-        let header_h = if narrow { 46.0 + 8.0 + 38.0 } else { 46.0 };
-        let wave_band_h = 46.0;
-        let yandex_settings_h = mood_rows.len() as f32 * 30.0
-            + mood_rows.len().saturating_sub(1) as f32 * gap
-            + 12.0
-            + genre_rows.len() as f32 * 28.0
-            + genre_rows.len().saturating_sub(1) as f32 * 6.0
-            + pill_rows.len() as f32 * 28.0
-            + pill_rows.len().saturating_sub(1) as f32 * 6.0
-            + 110.0;
-        let vk_settings_h = 28.0
-            + vk_settings
-                .iter()
-                .zip(&vk_option_rows)
-                .map(|(category, rows)| {
-                    22.0
-                        + rows.len() as f32 * 30.0
-                        + rows.len().saturating_sub(1) as f32 * gap
-                        + if category.options.is_empty() { 0.0 } else { 6.0 }
-                })
-                .sum::<f32>()
-            + 22.0
-            + genre_rows.len() as f32 * 30.0
-            + genre_rows.len().saturating_sub(1) as f32 * gap;
-        let settings_h = if current_source == "vk" {
-            vk_settings_h
-        } else {
-            yandex_settings_h
-        };
+        // Настройки волны и VK-микса открываются кнопками «Изменить Волну» / «Настрой Микс»
+        // в отдельном окне поверх приложения; в карточке остаётся только подпись Spotify.
+        let settings_open = self.wave_settings_open;
+        let header_h = if narrow { 56.0 + 10.0 + 40.0 } else { 56.0 };
+        let hero_gap_top = 2.0;
+        let hero_wave_h = if narrow { 92.0 } else { 118.0 };
+        let hero_gap_bottom = 12.0;
+        let spotify_note_h = if current_source == "spotify" { 26.0 } else { 0.0 };
         let card_h = pad
             + header_h
-            + 12.0
-            + wave_band_h
-            + 12.0
-            + settings_h
-            + 12.0
+            + hero_gap_top
+            + hero_wave_h
+            + hero_gap_bottom
+            + spotify_note_h
             + 18.0
             + 10.0
             + preview_h
@@ -4222,89 +4668,147 @@ impl TishoraApp {
         let p = ui.painter().clone();
         let x0 = rect.left() + pad;
         let y0 = rect.top() + pad;
-        let pulse = 0.5 + 0.5 * (time as f32 * 1.5).sin();
-
-        // Фон карточки: лёгкая тонировка темой, пульсирующая рамка и мягкое свечение.
-        rrect(
-            &p,
-            rect,
-            16,
-            mix(pal.surface, pal.accent, 0.045),
-            mix(pal.border, pal.accent, 0.16 + 0.10 * pulse),
-        );
-        p.with_clip_rect(rect).add({
-            let c = pos2(rect.right() - 40.0, rect.top() + 18.0);
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(c, alpha(pal.accent2, 0.07 + 0.025 * pulse));
-            let r = 260.0f32;
-            let segs = 36usize;
-            for i in 0..=segs {
-                let a = i as f32 / segs as f32 * std::f32::consts::TAU;
-                mesh.colored_vertex(pos2(c.x + r * a.cos(), c.y + r * a.sin()), Color32::TRANSPARENT);
-            }
-            for i in 0..segs {
-                mesh.add_triangle(0, 1 + i as u32, 2 + i as u32);
-            }
-            egui::Shape::mesh(mesh)
-        });
-
-        // ---------- Шапка
-        let badge = Rect::from_min_size(pos2(x0, y0), vec2(40.0, 40.0));
-        radial_glow(&p, badge.center(), 44.0, alpha(pal.accent, 0.15 + 0.05 * pulse));
-        p.rect_filled(badge, CornerRadius::same(11), mix(pal.surface2, pal.accent, 0.16));
+        let energy = if current_source == "vk" { 0.55 } else { current_preset.energy };
+        let (glow_a, glow_b, glow_c) = wave_glow_colors(&pal);
+        // Фон карточки: спокойная поверхность, поверх неё — мягкое цветное
+        // свечение, как у «Моей волны» в Яндекс Музыке. Пятна медленно дрейфуют
+        // под контентом, а тонкая рамка рисуется последней.
+        glass_surface(&p, &pal, rect, 14, 0.0);
+        {
+            let tt = time as f32;
+            let drift = 0.04;
+            let pulse = 0.86 + 0.14 * energy.clamp(0.0, 1.0);
+            let blobs = [
+                (
+                    0.13 + drift * (tt * 0.21).sin(),
+                    0.15 + drift * 0.8 * (tt * 0.27 + 1.1).cos(),
+                    0.60,
+                    alpha(glow_a, 0.62 * pulse),
+                ),
+                (
+                    0.87 + drift * (tt * 0.18 + 2.0).sin(),
+                    0.14 + drift * 0.8 * (tt * 0.24 + 0.4).cos(),
+                    0.56,
+                    alpha(glow_b, 0.54 * pulse),
+                ),
+                (
+                    0.50 + drift * 1.2 * (tt * 0.16 + 4.0).sin(),
+                    0.25 + drift * 0.5 * (tt * 0.23 + 2.2).cos(),
+                    0.46,
+                    alpha(glow_c, 0.40 * pulse),
+                ),
+                (
+                    0.50 + drift * 1.4 * (tt * 0.15 + 1.4).sin(),
+                    0.95,
+                    0.58,
+                    alpha(glow_c, 0.22 * pulse),
+                ),
+            ];
+            paint_card_glow(&p, rect, &blobs);
+        }
         p.rect(
-            badge,
-            CornerRadius::same(11),
+            rect,
+            CornerRadius::same(14),
             Color32::TRANSPARENT,
-            Stroke::new(1.0, alpha(pal.accent, 0.42)),
+            Stroke::new(1.0, pal.border),
             StrokeKind::Inside,
         );
-        draw_eq_bars(&p, badge.center(), time, true, pal.accent, 21.0, 18.0);
+
+        // ---------- Шапка
+        let badge = Rect::from_min_size(pos2(x0, y0 + 4.0), vec2(42.0, 42.0));
+        let badge_fill = mix(glow_a, glow_c, 0.5);
+        paint_card_glow(
+            &p,
+            badge.expand2(vec2(26.0, 20.0)),
+            &[(0.5, 0.5, 0.85, alpha(mix(glow_a, glow_b, 0.5), 0.55))],
+        );
+        p.rect_filled(badge, CornerRadius::same(13), badge_fill);
+        draw_eq_bars(&p, badge.center(), time, true, theme::readable_on(badge_fill), 22.0, 18.0);
 
         let refresh_label = "Другая волна";
         let play_label = "Слушать волну";
-        let bfont = f_sb(12.5);
-        let bw_ref = 15.0 + 7.0 + text_w(ui, refresh_label, bfont.clone()) + 36.0;
-        let bw_play = 15.0 + 7.0 + text_w(ui, play_label, bfont.clone()) + 36.0;
-        let btns_w = bw_ref + 8.0 + bw_play;
+        let settings_label = match current_source {
+            "vk" => Some("Настрой Микс"),
+            "yandex" => Some("Изменить Волну"),
+            _ => None,
+        };
+        let bfont = f_sb(13.0);
+        let btn_pad = 16.0;
+        let edit_w = settings_label
+            .map(|l| btn_pad + 15.0 + 7.0 + text_w(ui, l, bfont.clone()) + btn_pad)
+            .unwrap_or(0.0);
+        let bw_ref = btn_pad + 15.0 + 7.0 + text_w(ui, refresh_label, bfont.clone()) + btn_pad;
+        let bw_play = btn_pad + 15.0 + 7.0 + text_w(ui, play_label, bfont.clone()) + btn_pad;
+        let btn_gap = 8.0;
+        let edit_slot = if settings_label.is_some() { edit_w + btn_gap } else { 0.0 };
+        let btns_w = edit_slot + bw_ref + btn_gap + bw_play;
         let (bx0, by0) = if narrow {
-            (x0, y0 + 46.0 + 8.0)
+            (x0, y0 + 56.0 + 10.0)
         } else {
-            (rect.right() - pad - btns_w, y0 + 2.0)
+            (rect.right() - pad - btns_w, y0 + 6.0)
         };
         let hint_max = if narrow {
-            (inner_w - 52.0).max(120.0)
+            (inner_w - 54.0).max(120.0)
         } else {
-            (inner_w - 52.0 - btns_w - 16.0).max(140.0)
+            (inner_w - 54.0 - btns_w - 20.0).max(140.0)
         };
-        let tx = x0 + 52.0;
-        let wave_title = if current_source == "vk" {
-            "ВК Микс"
-        } else {
-            "Моя волна"
+        let tx = x0 + 54.0;
+        let wave_title = match current_source {
+            "vk" => "ВК Микс",
+            "spotify" => "Волна Spotify",
+            _ => "Моя волна",
         };
-        p.text(pos2(tx, y0 + 12.0), Align2::LEFT_CENTER, wave_title, f_bold(20.0), pal.text);
-        let hint = if current_source == "vk" {
-            "Персональные рекомендации ВКонтакте — без треков из плейлистов".to_string()
-        } else {
-            format!("{}: {}", current_preset.label, current_preset.hint)
+        p.text(pos2(tx, y0 + 18.0), Align2::LEFT_CENTER, wave_title, f_bold(24.0), pal.text);
+        let hint = match current_source {
+            "vk" if current_mix == api::VK_MIX_MY_MUSIC => {
+                "Любимые треки из вашей коллекции ВКонтакте".to_string()
+            }
+            "vk" => "Персональные рекомендации ВКонтакте — бесконечный поток".to_string(),
+            "spotify" => "Подборка по вашим лайкам и истории прослушиваний в Spotify".to_string(),
+            _ => format!("{}: {}", current_preset.label, current_preset.hint),
         };
         let hint_fit = ellipsize(ui, &hint, &f_rg(12.5), hint_max);
-        p.text(pos2(tx, y0 + 32.0), Align2::LEFT_CENTER, hint_fit, f_rg(12.5), pal.text2);
+        p.text(
+            pos2(tx, y0 + 41.0),
+            Align2::LEFT_CENTER,
+            hint_fit,
+            f_rg(12.5),
+            mix(pal.text2, pal.text, 0.25),
+        );
 
         let mut refresh = false;
         let mut play_idx: Option<usize> = None;
+        let mut edit_x = bx0;
+        if let Some(label) = settings_label {
+            if paint_btn(
+                ui,
+                &pal,
+                Id::new(("wave-settings-toggle", current_source)),
+                Rect::from_min_size(pos2(edit_x, by0), vec2(edit_w, 40.0)),
+                label,
+                Some(IC_SETTINGS),
+                if settings_open { BK::Soft } else { BK::Glass },
+                true,
+                13.0,
+                20,
+            )
+            .clicked()
+            {
+                self.wave_settings_open = !self.wave_settings_open;
+            }
+            edit_x += edit_w + btn_gap;
+        }
         if paint_btn(
             ui,
             &pal,
             Id::new("wave-refresh"),
-            Rect::from_min_size(pos2(bx0, by0), vec2(bw_ref, 38.0)),
+            Rect::from_min_size(pos2(edit_x, by0), vec2(bw_ref, 40.0)),
             refresh_label,
             Some(IC_SHUFFLE),
             BK::Glass,
             true,
-            12.5,
-            9,
+            13.0,
+            20,
         )
         .clicked()
         {
@@ -4314,13 +4818,13 @@ impl TishoraApp {
             ui,
             &pal,
             Id::new("wave-play"),
-            Rect::from_min_size(pos2(bx0 + bw_ref + 8.0, by0), vec2(bw_play, 38.0)),
+            Rect::from_min_size(pos2(edit_x + bw_ref + btn_gap, by0), vec2(bw_play, 40.0)),
             play_label,
             Some(IC_PLAY),
             BK::Primary,
             !tracks.is_empty(),
-            12.5,
-            9,
+            13.0,
+            20,
         )
         .clicked()
             && !tracks.is_empty()
@@ -4329,282 +4833,53 @@ impl TishoraApp {
         }
 
         // ---------- Анимированная волна
-        let mut cy = y0 + header_h + 12.0;
-        let band = Rect::from_min_size(pos2(x0, cy), vec2(inner_w, wave_band_h));
-        p.rect_filled(band, CornerRadius::same(10), mix(pal.surface2, pal.accent, 0.10));
-        p.rect(
-            band,
-            CornerRadius::same(10),
-            Color32::TRANSPARENT,
-            Stroke::new(1.0, alpha(pal.accent, 0.18)),
-            StrokeKind::Inside,
+        let mut cy = y0 + header_h + hero_gap_top;
+        let hero = Rect::from_min_size(pos2(x0, cy), vec2(inner_w, hero_wave_h));
+        draw_wave_ribbons(&p, hero, &pal, time, energy, (glow_a, glow_b, glow_c));
+        cy += hero_wave_h + hero_gap_bottom;
+        p.line_segment(
+            [pos2(x0, cy - 6.0), pos2(x0 + inner_w, cy - 6.0)],
+            Stroke::new(1.0, alpha(pal.text, 0.045)),
         );
-        let energy = if current_source == "vk" { 0.55 } else { current_preset.energy };
-        draw_wave_lines(&p, band.shrink2(vec2(8.0, 2.0)), &pal, time, energy);
 
-        let mut genre_pick: Option<String> = None;
-        let mut mood_pick: Option<String> = None;
-        let mut diversity_pick: Option<String> = None;
-        let mut language_pick: Option<String> = None;
-        let mut vk_option_toggle: Option<(String, String)> = None;
-        if current_source == "yandex" {
-        // ---------- Настроения
-        cy += wave_band_h + 12.0;
-        let selected_preset = wave::preset(&self.store.state.wave_mood).id;
-        for (ri, row) in mood_rows.iter().enumerate() {
-            let mut rx = x0;
-            let ry = cy + ri as f32 * (30.0 + gap);
-            for (idx, cw) in row {
-                let m = &wave::PRESETS[*idx];
-                let r = Rect::from_min_size(pos2(rx, ry), vec2(*cw, 30.0));
-                let resp = ui.interact(
-                    r,
-                    Id::new(("wave-mood", *idx)),
-                    if current_source == "yandex" { Sense::click() } else { Sense::hover() },
-                );
-                let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-mood-hv", *idx)), resp.hovered(), 0.15);
-                let sel = m.id == selected_preset;
-                let (fill, stroke, col) = if sel {
-                    (
-                        mix(pal.surface2, pal.accent, 0.26 + 0.04 * hov),
-                        alpha(pal.accent, 0.62),
-                        mix(pal.text, pal.accent, 0.35),
-                    )
-                } else {
-                    let base = mix(pal.surface2, pal.bg, 0.25);
-                    (
-                        mix(base, pal.accent, 0.10 * hov),
-                        mix(pal.border, pal.accent, 0.22 * hov),
-                        mix(pal.text2, pal.text, hov),
-                    )
-                };
-                p.rect_filled(r, CornerRadius::same(15), fill);
-                p.rect(r, CornerRadius::same(15), Color32::TRANSPARENT, Stroke::new(1.0, stroke), StrokeKind::Inside);
-                p.text(r.center(), Align2::CENTER_CENTER, mood_labels[*idx], mood_font.clone(), col);
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if resp.clicked() && !sel && current_source == "yandex" {
-                    mood_pick = Some(m.id.to_string());
-                }
-                rx += cw + gap;
-            }
-        }
-
-        // ---------- Жанр Яндекс-волны
-        cy += moods_h + 8.0;
-        icon(&p, pos2(x0 + 8.0, cy + 8.0), 13.0, IC_ALBUM, text3(&pal));
-        p.text(pos2(x0 + 21.0, cy + 8.0), Align2::LEFT_CENTER, "Жанр", f_sb(11.5), text3(&pal));
-        let selected_genre = wave::genre(&self.store.state.wave_yandex_genre).id;
-        for (ri, row) in genre_rows.iter().enumerate() {
-            let mut rx = x0;
-            let ry = cy + 16.0 + 6.0 + ri as f32 * (28.0 + 6.0);
-            for (idx, width) in row {
-                let option = &wave::GENRES[*idx];
-                let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 28.0));
-                let selected = option.id == selected_genre;
-                let resp = ui.interact(r, Id::new(("wave-yandex-genre", *idx)), Sense::click());
-                let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-yandex-genre-hv", *idx)), resp.hovered(), 0.15);
-                let fill = if selected { mix(pal.surface2, pal.accent, 0.24) } else { mix(pal.surface2, pal.bg, 0.25 + 0.08 * hov) };
-                p.rect_filled(r, CornerRadius::same(14), fill);
-                p.rect(r, CornerRadius::same(14), Color32::TRANSPARENT, Stroke::new(1.0, if selected { alpha(pal.accent, 0.62) } else { pal.border }), StrokeKind::Inside);
-                p.text(r.center(), Align2::CENTER_CENTER, option.label, genre_font.clone(), pal.text2);
-                if resp.clicked() && !selected {
-                    genre_pick = Some(option.id.to_string());
-                }
-                rx += width + gap;
-            }
-        }
-
-        // ---------- Характер и язык
-        cy += 16.0 + 6.0 + genre_rows.len() as f32 * 28.0 + genre_rows.len().saturating_sub(1) as f32 * 6.0 + 12.0;
-        icon(&p, pos2(x0 + 8.0, cy + 8.0), 13.0, IC_ALBUM, text3(&pal));
-        p.text(pos2(x0 + 21.0, cy + 8.0), Align2::LEFT_CENTER, "Характер", f_sb(11.5), text3(&pal));
-        let mut pill_y = cy + 16.0 + 6.0;
-        for (ri, row) in pill_rows.iter().enumerate() {
-            let mut rx = x0;
-            let ry = pill_y + ri as f32 * (28.0 + 6.0);
-            for (idx, pw) in row {
-                let option = &wave::DIVERSITY[*idx];
-                let sel = wave::diversity(&self.store.state.wave_diversity).id == option.id;
-                let r = Rect::from_min_size(pos2(rx, ry), vec2(*pw, 28.0));
-                let resp = ui.interact(
-                    r,
-                    Id::new(("wave-diversity", *idx)),
-                    if current_source == "yandex" { Sense::click() } else { Sense::hover() },
-                );
-                let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-diversity-hv", *idx)), resp.hovered(), 0.15);
-                let (fill, stroke, col) = if sel {
-                    (
-                        mix(pal.surface2, pal.accent2, 0.20 + 0.04 * hov),
-                        alpha(pal.accent2, 0.55),
-                        mix(pal.accent2, pal.text, 0.42),
-                    )
-                } else {
-                    let base = mix(pal.surface2, pal.bg, 0.25);
-                    (
-                        mix(base, pal.accent2, 0.08 * hov),
-                        mix(pal.border, pal.accent2, 0.20 * hov),
-                        mix(pal.text2, pal.text, hov),
-                    )
-                };
-                p.rect_filled(r, CornerRadius::same(14), fill);
-                p.rect(r, CornerRadius::same(14), Color32::TRANSPARENT, Stroke::new(1.0, stroke), StrokeKind::Inside);
-                p.text(r.center(), Align2::CENTER_CENTER, option.label, pill_font.clone(), col);
-                if resp.hovered() {
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if resp.clicked() {
-                    if !sel && current_source == "yandex" {
-                        diversity_pick = Some(option.id.to_string());
-                    }
-                }
-                rx += pw + gap;
-            }
-        }
-        pill_y += pill_rows.len() as f32 * 28.0 + pill_rows.len().saturating_sub(1) as f32 * 6.0 + 6.0;
-        p.text(pos2(x0 + 8.0, pill_y + 8.0), Align2::LEFT_CENTER, "Язык", f_sb(11.5), text3(&pal));
-        pill_y += 16.0 + 6.0;
-        let mut language_x = x0;
-        for (idx, option) in wave::LANGUAGES.iter().enumerate() {
-            let pw = text_w(ui, option.label, pill_font.clone()) + 26.0;
-            if language_x + pw > x0 + inner_w {
-                language_x = x0;
-                pill_y += 34.0;
-            }
-            let r = Rect::from_min_size(pos2(language_x, pill_y), vec2(pw, 28.0));
-            let resp = ui.interact(
-                r,
-                Id::new(("wave-language", idx)),
-                if current_source == "yandex" { Sense::click() } else { Sense::hover() },
+        if current_source == "spotify" {
+            // Spotify: у волны нет собственных настроек — только подборка по вкусам.
+            let note_font = f_rg(12.5);
+            let note = ellipsize(
+                ui,
+                "Волна Spotify подбирается по лайкам, истории и сохранённым трекам.",
+                &note_font,
+                (inner_w - 4.0).max(80.0),
             );
-            let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-language-hv", idx)), resp.hovered(), 0.15);
-            let sel = wave::language(&self.store.state.wave_language).id == option.id;
-            let fill = if sel {
-                mix(pal.surface2, pal.accent2, 0.20 + 0.04 * hov)
-            } else {
-                mix(mix(pal.surface2, pal.bg, 0.25), pal.accent2, 0.08 * hov)
-            };
-            p.rect_filled(r, CornerRadius::same(14), fill);
-            p.rect(
-                r,
-                CornerRadius::same(14),
-                Color32::TRANSPARENT,
-                Stroke::new(1.0, if sel { alpha(pal.accent2, 0.55) } else { pal.border }),
-                StrokeKind::Inside,
-            );
-            p.text(r.center(), Align2::CENTER_CENTER, option.label, pill_font.clone(), pal.text2);
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if resp.clicked() && !sel && current_source == "yandex" {
-                language_pick = Some(option.id.to_string());
-            }
-            language_x += pw + 8.0;
-        }
-        pill_y += 28.0;
-
-        // ---------- Сводка подборки
-        cy = pill_y + 12.0;
-        } else {
-            // VK Mix controls are returned by VK itself, not borrowed from Rotor.
-            let label_y = cy + wave_band_h + 12.0;
-            icon(&p, pos2(x0 + 8.0, label_y + 8.0), 13.0, IC_ALBUM, text3(&pal));
-            p.text(pos2(x0 + 21.0, label_y + 8.0), Align2::LEFT_CENTER, "Настройки ВК Микса", f_sb(11.5), text3(&pal));
-            let mut vk_y = label_y + 22.0;
-            for (category_index, category) in vk_settings.iter().enumerate() {
-                let rows = &vk_option_rows[category_index];
-                p.text(pos2(x0 + 2.0, vk_y + 8.0), Align2::LEFT_CENTER, &category.title, f_sb(11.5), text3(&pal));
-                for (ri, row) in rows.iter().enumerate() {
-                    let mut rx = x0;
-                    let ry = vk_y + 16.0 + ri as f32 * (30.0 + gap);
-                    for (option_index, width) in row {
-                        let option = &category.options[*option_index];
-                        let selected = self.store.state.wave_vk_options
-                            .get(&category.id)
-                            .is_some_and(|ids| ids.contains(&option.id));
-                        let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 30.0));
-                        let resp = ui.interact(
-                            r,
-                            Id::new(("wave-vk-option", &category.id, &option.id)),
-                            Sense::click(),
-                        );
-                        let hov = ui.ctx().animate_bool_with_time(
-                            Id::new(("wave-vk-option-hv", &category.id, &option.id)),
-                            resp.hovered(),
-                            0.15,
-                        );
-                        let fill = if selected {
-                            mix(pal.surface2, pal.accent2, 0.24)
-                        } else {
-                            mix(pal.surface2, pal.bg, 0.25 + 0.08 * hov)
-                        };
-                        p.rect_filled(r, CornerRadius::same(15), fill);
-                        p.rect(
-                            r,
-                            CornerRadius::same(15),
-                            Color32::TRANSPARENT,
-                            Stroke::new(1.0, if selected { alpha(pal.accent2, 0.62) } else { pal.border }),
-                            StrokeKind::Inside,
-                        );
-                        p.text(r.center(), Align2::CENTER_CENTER, &option.title, genre_font.clone(), pal.text2);
-                        if resp.clicked() {
-                            vk_option_toggle = Some((category.id.clone(), option.id.clone()));
-                        }
-                        rx += width + gap;
-                    }
-                }
-                vk_y += 16.0
-                    + rows.len() as f32 * 30.0
-                    + rows.len().saturating_sub(1) as f32 * gap
-                    + if category.options.is_empty() { 0.0 } else { 6.0 };
-            }
-            icon(&p, pos2(x0 + 8.0, vk_y + 8.0), 13.0, IC_ALBUM, text3(&pal));
-            p.text(pos2(x0 + 21.0, vk_y + 8.0), Align2::LEFT_CENTER, "Жанр", f_sb(11.5), text3(&pal));
-            let selected_genre = wave::genre(&self.store.state.wave_vk_genre).id;
-            for (ri, row) in genre_rows.iter().enumerate() {
-                let mut rx = x0;
-                let ry = vk_y + 16.0 + 6.0 + ri as f32 * (30.0 + gap);
-                for (idx, width) in row {
-                    let option = &wave::GENRES[*idx];
-                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 30.0));
-                    let selected = option.id == selected_genre;
-                    let resp = ui.interact(r, Id::new(("wave-vk-genre", *idx)), Sense::click());
-                    let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-vk-genre-hv", *idx)), resp.hovered(), 0.15);
-                    let fill = if selected { mix(pal.surface2, pal.accent2, 0.24) } else { mix(pal.surface2, pal.bg, 0.25 + 0.08 * hov) };
-                    p.rect_filled(r, CornerRadius::same(15), fill);
-                    p.rect(r, CornerRadius::same(15), Color32::TRANSPARENT, Stroke::new(1.0, if selected { alpha(pal.accent2, 0.62) } else { pal.border }), StrokeKind::Inside);
-                    p.text(r.center(), Align2::CENTER_CENTER, option.label, genre_font.clone(), pal.text2);
-                    if resp.clicked() && !selected {
-                        genre_pick = Some(option.id.to_string());
-                    }
-                    rx += width + gap;
-                }
-            }
-            cy = vk_y + 22.0 + genre_rows.len() as f32 * 30.0 + genre_rows.len().saturating_sub(1) as f32 * gap + 12.0;
+            p.text(pos2(x0 + 2.0, cy + 8.0), Align2::LEFT_CENTER, note, note_font, pal.text2);
+            cy += spotify_note_h;
         }
         let mut meta = format!(
             "{} из {} · {}",
             tracks_word(tracks.len()),
             library_size,
-            if current_source == "vk" { "ВК Микс" } else { current_preset.label }
+            match current_source {
+                "vk" => format!("ВК Микс · {}", vk_mix_label(current_mix)),
+                "spotify" => "Волна Spotify".to_string(),
+                _ => current_preset.label.to_string(),
+            }
         );
         if !genres.is_empty() {
             let g: Vec<&str> = genres.iter().take(3).map(|(n, _)| n.as_str()).collect();
             meta.push_str(&format!(" · жанр: {}", g.join(", ")));
         }
-        if current_source == "vk" {
-            meta.push_str(&format!(
-                " · {}",
+        match current_source {
+            "vk" => meta.push_str(&format!(
+                " · приоритет: {}",
                 wave::genre(&self.store.state.wave_vk_genre).label
-            ));
-        } else {
-            meta.push_str(&format!(
+            )),
+            "yandex" => meta.push_str(&format!(
                 " · {} · {} · {}",
                 wave::diversity(&self.store.state.wave_diversity).label,
                 wave::language(&self.store.state.wave_language).label,
                 wave::genre(&self.store.state.wave_yandex_genre).label
-            ));
+            )),
+            _ => {}
         }
         p.circle_filled(pos2(x0 + 4.0, cy + 9.0), 2.5, pal.accent);
         let meta_fit = ellipsize(ui, &meta, &f_rg(12.0), (inner_w - 14.0).max(80.0));
@@ -4613,13 +4888,20 @@ impl TishoraApp {
         // ---------- Превью подборки
         cy += 18.0 + 10.0;
         if tracks.is_empty() {
-            p.text(
-                pos2(x0 + 2.0, cy + 20.0),
-                Align2::LEFT_CENTER,
-                "Пока нет лайков или прослушиваний для персонального подбора. Подключите Яндекс Музыку или послушайте несколько треков.",
-                f_rg(13.0),
-                pal.text2,
-            );
+            let empty_msg = match current_source {
+                "vk" if vk_loading => "VK Микс запускается…".to_string(),
+                "vk" => {
+                    if let Some(err) = &vk_error {
+                        format!("VK Микс не запустился: {}", err)
+                    } else {
+                        "VK Микс пока не вернул треки. Попробуйте «Другую волну» или смените настройки.".to_string()
+                    }
+                }
+                "spotify" => "Spotify пока не вернул треки. Послушайте несколько треков в Spotify и нажмите «Другая волна».".to_string(),
+                _ => "Пока нет лайков или прослушиваний для персонального подбора. Подключите Яндекс Музыку или послушайте несколько треков.".to_string(),
+            };
+            let empty_fit = ellipsize(ui, &empty_msg, &f_rg(13.0), (inner_w - 4.0).max(80.0));
+            p.text(pos2(x0 + 2.0, cy + 20.0), Align2::LEFT_CENTER, empty_fit, f_rg(13.0), pal.text2);
         } else {
             for (i, t) in tracks.iter().take(shown).enumerate() {
                 let col_i = i % cols;
@@ -4712,7 +4994,527 @@ impl TishoraApp {
                 .wrapping_add(1442695040888963407)
                 ^ (now_ms() as u64);
             self.wave = None;
-            self.restart_wave_provider();
+            if current_source == "vk" {
+                // Новый поток с теми же настройками; если волна играет — сразу слышно.
+                self.restart_vk_mix(true);
+            } else {
+                self.restart_wave_provider();
+            }
+        }
+        if let Some(i) = play_idx {
+            if let Some(t) = tracks.get(i) {
+                let id = t.id.clone();
+                self.pulse_play = Some(Instant::now());
+                let _ = id;
+                self.play_context(&tracks, i);
+            }
+        }
+    }
+
+    /// Окно настроек «Моей волны» / «ВК Микса»: открывается поверх приложения
+    /// по кнопке «Изменить Волну» / «Настрой Микс» и закрывается крестиком,
+    /// кликом по затемнению или Esc.
+    fn wave_settings_window(&mut self, ctx: &egui::Context) {
+        if !self.wave_settings_open {
+            return;
+        }
+        let current_source = self.active_wave_provider();
+        let on_wave_page = !self.now_playing
+            && self.open_playlist.is_none()
+            && matches!(self.view, View::Home | View::Wave)
+            && (self.store.has_connected() || !self.store.local.is_empty());
+        if !on_wave_page || current_source == "spotify" {
+            self.wave_settings_open = false;
+            return;
+        }
+        let pal = self.pal;
+        let dark = self.store.state.dark_mode;
+        let screen = ctx.screen_rect();
+        let mut close = false;
+
+        // Затемнение фона: клик мимо окна закрывает настройки.
+        let mut backdrop_click = false;
+        egui::Area::new(Id::new("wave-settings-backdrop"))
+            .order(Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let hit = ui.interact(screen, Id::new("wave-settings-backdrop-hit"), Sense::click());
+                let dim: f32 = if dark { 0.50 } else { 0.22 };
+                ui.painter().rect_filled(
+                    screen,
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha((dim * 255.0).round() as u8),
+                );
+                if hit.clicked() {
+                    backdrop_click = true;
+                }
+            });
+        if backdrop_click || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.wave_settings_open = false;
+            return;
+        }
+
+        let win_w = (screen.width() - 48.0).clamp(340.0, 580.0);
+        let pad = 22.0;
+        // Внутренняя ширина: минус поля и hairline-рамка окна (1 px с каждой стороны).
+        let inner_w = win_w - pad * 2.0 - 2.0;
+        let max_scroll_h = (screen.height() - 210.0).clamp(220.0, 600.0);
+        let gap = 8.0;
+        let win_title = if current_source == "vk" {
+            "Настройки ВК Микса"
+        } else {
+            "Настройки волны"
+        };
+        let win_sub = if current_source == "vk" {
+            "Тип микса, интересы и жанровый приоритет"
+        } else {
+            "Настроение, жанр, характер и язык подборки"
+        };
+        let current_mix = vk_mix_id_or_default(&self.store.state.wave_vk_mix_id);
+        let vk_settings = self.vk_mix_settings.clone();
+        let vk_error = self.wave_errors.get("vk").cloned().filter(|_| current_source == "vk");
+        let vk_loading = self.wave_loading.contains("vk") && current_source == "vk";
+        let vk_saved_options = if current_mix == api::VK_MIX_MY_MUSIC {
+            self.store.state.wave_vk_my_music_options.clone()
+        } else {
+            self.store.state.wave_vk_options.clone()
+        };
+        let vk_note_text: Option<String> = if vk_settings.is_empty() {
+            if vk_loading {
+                Some("Загружаем настройки VK Микса…".to_string())
+            } else if vk_error.is_none() {
+                Some(if current_mix == api::VK_MIX_MY_MUSIC {
+                    "У «Моих треков» нет настроек — VK играет вашу коллекцию.".to_string()
+                } else {
+                    "VK не предложил настроек для этого микса.".to_string()
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mood_sel = wave::preset(&self.store.state.wave_mood).id.to_string();
+        let div_sel = wave::diversity(&self.store.state.wave_diversity).id.to_string();
+        let lang_sel = wave::language(&self.store.state.wave_language).id.to_string();
+        let ygenre_sel = wave::genre(&self.store.state.wave_yandex_genre).id.to_string();
+        let vkgenre_sel = wave::genre(&self.store.state.wave_vk_genre).id.to_string();
+
+        let mut mood_pick: Option<String> = None;
+        let mut genre_pick: Option<String> = None;
+        let mut diversity_pick: Option<String> = None;
+        let mut language_pick: Option<String> = None;
+        let mut vk_option_toggle: Option<(String, String)> = None;
+        let mut vk_mix_pick: Option<String> = None;
+        let mut vk_reset = false;
+
+        egui::Window::new("wave-settings")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .movable(false)
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(win_w)
+            .max_width(win_w)
+            // Стартовый размер с запасом по высоте: окно само сожмётся под контент,
+            // а ScrollArea внутри получит достаточно места для измерения.
+            .default_size(vec2(win_w, (screen.height() - 80.0).max(240.0)))
+            .frame(
+                Frame::new()
+                    .fill(mix(pal.surface2, pal.bg, 0.12))
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(Margin::same(22))
+                    .stroke(Stroke::new(1.0, pal.border_strong)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                // Прокручиваемая часть не должна залезать под шапку окна.
+                ui.visuals_mut().clip_rect_margin = 0.0;
+                ui.set_width(inner_w);
+                let p = ui.painter().clone();
+
+                // ---------- Шапка окна
+                let (head, _) = ui.allocate_exact_size(vec2(inner_w, 50.0), Sense::hover());
+                let hx = head.left();
+                let hy = head.top();
+                p.text(pos2(hx, hy + 12.0), Align2::LEFT_CENTER, win_title, f_bold(19.0), pal.text);
+                p.text(pos2(hx, hy + 33.0), Align2::LEFT_CENTER, win_sub, f_rg(12.5), pal.text2);
+                let close_r = Rect::from_min_size(pos2(head.right() - 32.0, hy + 2.0), vec2(32.0, 32.0));
+                let close_resp = ui.interact(close_r, Id::new("wave-settings-close"), Sense::click());
+                let chov = ctx.animate_bool_with_time(Id::new("wave-settings-close-hv"), close_resp.hovered(), 0.12);
+                if chov > 0.01 {
+                    p.rect_filled(close_r, CornerRadius::same(16), alpha(pal.text, 0.04 * chov));
+                }
+                icon(&p, close_r.center(), 15.0, IC_CLOSE, mix(pal.text2, pal.text, chov));
+                if close_resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if close_resp.clicked() {
+                    close = true;
+                }
+                let div_y = hy + 50.0;
+                p.line_segment(
+                    [pos2(hx, div_y), pos2(head.right(), div_y)],
+                    Stroke::new(1.0, alpha(pal.text, 0.05)),
+                );
+
+                if current_source == "yandex" {
+                    let mood_font = f_sb(12.5);
+                    let chip_font = f_sb(12.0);
+                    let mood_labels: Vec<&'static str> = wave::PRESETS.iter().map(|m| m.label).collect();
+                    let mood_ws: Vec<f32> = mood_labels
+                        .iter()
+                        .map(|l| text_w(ui, l, mood_font.clone()) + 28.0)
+                        .collect();
+                    let mood_rows = flow_rows(&mood_ws, inner_w, gap);
+                    let div_labels: Vec<&str> = wave::DIVERSITY.iter().map(|o| o.label).collect();
+                    let div_ws: Vec<f32> = div_labels
+                        .iter()
+                        .map(|l| text_w(ui, l, chip_font.clone()) + 26.0)
+                        .collect();
+                    let div_rows = flow_rows(&div_ws, inner_w, gap);
+                    let lang_ws: Vec<f32> = wave::LANGUAGES
+                        .iter()
+                        .map(|o| text_w(ui, o.label, chip_font.clone()) + 26.0)
+                        .collect();
+                    let lang_rows = flow_rows(&lang_ws, inner_w, gap);
+                    let genre_ws: Vec<f32> = wave::GENRES
+                        .iter()
+                        .map(|g| text_w(ui, g.label, chip_font.clone()) + 26.0)
+                        .collect();
+                    let genre_rows = flow_rows(&genre_ws, inner_w, gap);
+                    let rows_h = |rows: &Vec<Vec<(usize, f32)>>, h: f32| -> f32 {
+                        rows.len() as f32 * h + rows.len().saturating_sub(1) as f32 * gap
+                    };
+                    let mood_h = rows_h(&mood_rows, 32.0);
+                    let genre_h = rows_h(&genre_rows, 30.0);
+                    let div_h = rows_h(&div_rows, 30.0);
+                    let lang_h = rows_h(&lang_rows, 30.0);
+                    let content_h = 20.0 + 6.0 + mood_h + 16.0
+                        + 20.0 + 6.0 + genre_h + 16.0
+                        + 20.0 + 6.0 + div_h + 12.0
+                        + 20.0 + 6.0 + lang_h + 6.0;
+                    ScrollArea::vertical()
+                        .id_salt("wave-settings-scroll-yandex")
+                        .max_height(max_scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(inner_w);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(14.0);
+                            let (body, _) = ui.allocate_exact_size(vec2(inner_w, content_h), Sense::hover());
+                            let p = ui.painter().clone();
+                            let bx = body.left();
+                            let by = body.top();
+                            let mut wy = by;
+
+                            // Настроение
+                            p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Настроение", f_sb(11.5), pal.text2);
+                            wy += 26.0;
+                            for (ri, row) in mood_rows.iter().enumerate() {
+                                let mut rx = bx;
+                                let ry = wy + ri as f32 * (32.0 + gap);
+                                for (idx, cw) in row {
+                                    let m = &wave::PRESETS[*idx];
+                                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*cw, 32.0));
+                                    let resp = ui.interact(r, Id::new(("wave-mood", *idx)), Sense::click());
+                                    let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-mood-hv", *idx)), resp.hovered(), 0.15);
+                                    let sel = m.id == mood_sel;
+                                    chip(&p, &pal, r, mood_labels[*idx], mood_font.clone(), sel, hov);
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() && !sel {
+                                        mood_pick = Some(m.id.to_string());
+                                    }
+                                    rx += cw + gap;
+                                }
+                            }
+                            wy += mood_h + 16.0;
+
+                            // Жанр
+                            p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Жанр", f_sb(11.5), pal.text2);
+                            wy += 26.0;
+                            for (ri, row) in genre_rows.iter().enumerate() {
+                                let mut rx = bx;
+                                let ry = wy + ri as f32 * (30.0 + gap);
+                                for (idx, width) in row {
+                                    let option = &wave::GENRES[*idx];
+                                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 30.0));
+                                    let selected = option.id == ygenre_sel;
+                                    let resp = ui.interact(r, Id::new(("wave-yandex-genre", *idx)), Sense::click());
+                                    let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-yandex-genre-hv", *idx)), resp.hovered(), 0.15);
+                                    chip(&p, &pal, r, option.label, chip_font.clone(), selected, hov);
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() && !selected {
+                                        genre_pick = Some(option.id.to_string());
+                                    }
+                                    rx += width + gap;
+                                }
+                            }
+                            wy += genre_h + 16.0;
+
+                            // Характер
+                            p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Характер", f_sb(11.5), pal.text2);
+                            wy += 26.0;
+                            for (ri, row) in div_rows.iter().enumerate() {
+                                let mut rx = bx;
+                                let ry = wy + ri as f32 * (30.0 + gap);
+                                for (idx, pw) in row {
+                                    let option = &wave::DIVERSITY[*idx];
+                                    let sel = option.id == div_sel;
+                                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*pw, 30.0));
+                                    let resp = ui.interact(r, Id::new(("wave-diversity", *idx)), Sense::click());
+                                    let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-diversity-hv", *idx)), resp.hovered(), 0.15);
+                                    chip_accent(&p, &pal, r, option.label, chip_font.clone(), sel, hov, pal.accent2);
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() && !sel {
+                                        diversity_pick = Some(option.id.to_string());
+                                    }
+                                    rx += pw + gap;
+                                }
+                            }
+                            wy += div_h + 12.0;
+
+                            // Язык
+                            p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Язык", f_sb(11.5), pal.text2);
+                            wy += 26.0;
+                            for (ri, row) in lang_rows.iter().enumerate() {
+                                let mut rx = bx;
+                                let ry = wy + ri as f32 * (30.0 + gap);
+                                for (idx, pw) in row {
+                                    let option = &wave::LANGUAGES[*idx];
+                                    let sel = option.id == lang_sel;
+                                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*pw, 30.0));
+                                    let resp = ui.interact(r, Id::new(("wave-language", *idx)), Sense::click());
+                                    let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-language-hv", *idx)), resp.hovered(), 0.15);
+                                    chip_accent(&p, &pal, r, option.label, chip_font.clone(), sel, hov, pal.accent2);
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() && !sel {
+                                        language_pick = Some(option.id.to_string());
+                                    }
+                                    rx += pw + gap;
+                                }
+                            }
+                            let _ = wy;
+                        });
+                } else if current_source == "vk" {
+                    let chip_font = f_sb(12.0);
+                    let mix_font = f_sb(12.5);
+                    let mix_labels = ["Для вас", "Мои треки"];
+                    let mix_ids = [api::VK_MIX_FOR_YOU, api::VK_MIX_MY_MUSIC];
+                    let mix_ws: Vec<f32> = mix_labels
+                        .iter()
+                        .map(|l| text_w(ui, l, mix_font.clone()) + 30.0)
+                        .collect();
+                    let genre_ws: Vec<f32> = wave::GENRES
+                        .iter()
+                        .map(|g| text_w(ui, g.label, chip_font.clone()) + 26.0)
+                        .collect();
+                    let genre_rows = flow_rows(&genre_ws, inner_w, gap);
+                    let vk_option_rows: Vec<Vec<Vec<(usize, f32)>>> = vk_settings
+                        .iter()
+                        .map(|category| {
+                            let widths: Vec<f32> = category
+                                .options
+                                .iter()
+                                .map(|option| text_w(ui, &option.title, chip_font.clone()) + 26.0)
+                                .collect();
+                            flow_rows(&widths, inner_w, gap)
+                        })
+                        .collect();
+                    let vk_genre_h = genre_rows.len() as f32 * 30.0
+                        + genre_rows.len().saturating_sub(1) as f32 * gap;
+                    let vk_cats_h: f32 = vk_option_rows
+                        .iter()
+                        .map(|rows| {
+                            20.0 + rows.len() as f32 * 30.0 + rows.len().saturating_sub(1) as f32 * gap + 12.0
+                        })
+                        .sum();
+                    let hint_text = "Треки выбранного жанра звучат первыми, остальные остаются в потоке.";
+                    let hint_font = f_rg(12.0);
+                    let hint_h = measure_h(ui, hint_text, hint_font.clone(), (inner_w - 4.0).max(80.0));
+                    let err_text_h = vk_error
+                        .as_deref()
+                        .map(|err| measure_h(ui, err, f_rg(12.0), (inner_w - 4.0).max(80.0)))
+                        .unwrap_or(0.0);
+                    let body_mid_h = if vk_settings.is_empty() {
+                        if vk_note_text.is_some() { 36.0 } else { 0.0 }
+                    } else {
+                        24.0 + vk_cats_h + 2.0
+                    };
+                    let content_h = 20.0 + 6.0 + 32.0 + 16.0
+                        + body_mid_h
+                        + 20.0 + 6.0 + vk_genre_h + 8.0
+                        + hint_h
+                        + 6.0
+                        + if vk_error.is_some() { 8.0 + err_text_h + 4.0 } else { 0.0 };
+                    ScrollArea::vertical()
+                        .id_salt("wave-settings-scroll-vk")
+                        .max_height(max_scroll_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(inner_w);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(14.0);
+                            let (body, _) = ui.allocate_exact_size(vec2(inner_w, content_h), Sense::hover());
+                            let p = ui.painter().clone();
+                            let bx = body.left();
+                            let by = body.top();
+                            let mut wy = by;
+
+                            // Тип микса
+                            p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Микс VK", f_sb(11.5), pal.text2);
+                            wy += 26.0;
+                            let mut mix_x = bx;
+                            for (idx, label) in mix_labels.iter().enumerate() {
+                                let mw = mix_ws[idx];
+                                let r = Rect::from_min_size(pos2(mix_x, wy), vec2(mw, 32.0));
+                                let resp = ui.interact(r, Id::new(("wave-vk-mix", idx)), Sense::click());
+                                let hov = ui.ctx().animate_bool_with_time(Id::new(("wave-vk-mix-hv", idx)), resp.hovered(), 0.15);
+                                let sel = current_mix == mix_ids[idx];
+                                chip(&p, &pal, r, label, mix_font.clone(), sel, hov);
+                                if resp.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if resp.clicked() && !sel {
+                                    vk_mix_pick = Some(mix_ids[idx].to_string());
+                                }
+                                mix_x += mw + gap;
+                            }
+                            wy += 32.0 + 16.0;
+
+                            if !vk_settings.is_empty() {
+                                p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, "Интересы", f_sb(11.5), pal.text2);
+                                if !vk_saved_options.is_empty() {
+                                    let reset_label = "Сбросить";
+                                    let rf = f_sb(11.5);
+                                    let rw = text_w(ui, reset_label, rf.clone()) + 20.0;
+                                    let rr = Rect::from_min_size(pos2(bx + inner_w - rw, wy + 1.0), vec2(rw, 22.0));
+                                    let rresp = ui.interact(rr, Id::new("wave-vk-reset"), Sense::click());
+                                    let rhov = ui.ctx().animate_bool_with_time(Id::new("wave-vk-reset-hv"), rresp.hovered(), 0.12);
+                                    if rhov > 0.01 {
+                                        p.rect_filled(rr, CornerRadius::same(7), alpha(pal.text, 0.035 * rhov));
+                                    }
+                                    p.text(
+                                        rr.center(),
+                                        Align2::CENTER_CENTER,
+                                        reset_label,
+                                        rf,
+                                        if rresp.hovered() { pal.text } else { pal.text2 },
+                                    );
+                                    if rresp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if rresp.clicked() {
+                                        vk_reset = true;
+                                    }
+                                }
+                                wy += 24.0;
+                                for (category_index, category) in vk_settings.iter().enumerate() {
+                                    let rows = &vk_option_rows[category_index];
+                                    p.text(pos2(bx + 2.0, wy + 8.0), Align2::LEFT_CENTER, &category.title, f_sb(11.5), text3(&pal));
+                                    wy += 20.0;
+                                    for (ri, row) in rows.iter().enumerate() {
+                                        let mut rx = bx;
+                                        let ry = wy + ri as f32 * (30.0 + gap);
+                                        for (option_index, width) in row {
+                                            let option = &category.options[*option_index];
+                                            let selected = vk_saved_options
+                                                .get(&category.id)
+                                                .is_some_and(|ids| ids.contains(&option.id));
+                                            let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 30.0));
+                                            let resp = ui.interact(
+                                                r,
+                                                Id::new(("wave-vk-option", &category.id, &option.id)),
+                                                Sense::click(),
+                                            );
+                                            let hov = ui.ctx().animate_bool_with_time(
+                                                Id::new(("wave-vk-option-hv", &category.id, &option.id)),
+                                                resp.hovered(),
+                                                0.15,
+                                            );
+                                            chip_accent(&p, &pal, r, &option.title, chip_font.clone(), selected, hov, pal.accent2);
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            if resp.clicked() {
+                                                vk_option_toggle = Some((category.id.clone(), option.id.clone()));
+                                            }
+                                            rx += width + gap;
+                                        }
+                                    }
+                                    wy += rows.len() as f32 * 30.0
+                                        + rows.len().saturating_sub(1) as f32 * gap
+                                        + 12.0;
+                                }
+                                wy += 2.0;
+                            } else if let Some(note) = &vk_note_text {
+                                let nf = f_rg(12.5);
+                                p.text(
+                                    pos2(bx + 2.0, wy + 8.0),
+                                    Align2::LEFT_CENTER,
+                                    ellipsize(ui, note, &nf, (inner_w - 4.0).max(80.0)),
+                                    nf,
+                                    pal.text2,
+                                );
+                                wy += 36.0;
+                            }
+
+                            // Жанр
+                            p.text(
+                                pos2(bx + 2.0, wy + 8.0),
+                                Align2::LEFT_CENTER,
+                                "Жанр · приоритет в потоке",
+                                f_sb(11.5),
+                                pal.text2,
+                            );
+                            wy += 26.0;
+                            for (ri, row) in genre_rows.iter().enumerate() {
+                                let mut rx = bx;
+                                let ry = wy + ri as f32 * (30.0 + gap);
+                                for (idx, width) in row {
+                                    let option = &wave::GENRES[*idx];
+                                    let r = Rect::from_min_size(pos2(rx, ry), vec2(*width, 30.0));
+                                    let selected = option.id == vkgenre_sel;
+                                    let resp = ui.interact(r, Id::new(("wave-vk-genre", *idx)), Sense::click());
+                                    let hov = ui.ctx().animate_bool_with_time(
+                                        Id::new(("wave-vk-genre-hv", *idx)),
+                                        resp.hovered(),
+                                        0.15,
+                                    );
+                                    chip_accent(&p, &pal, r, option.label, chip_font.clone(), selected, hov, pal.accent2);
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() && !selected {
+                                        genre_pick = Some(option.id.to_string());
+                                    }
+                                    rx += width + gap;
+                                }
+                            }
+                            wy += vk_genre_h + 8.0;
+                            wy += paragraph(ui, pos2(bx + 2.0, wy), inner_w - 4.0, hint_text, hint_font.clone(), text3(&pal));
+                            wy += 6.0;
+                            if let Some(err) = &vk_error {
+                                wy += 8.0;
+                                wy += paragraph(ui, pos2(bx + 2.0, wy), inner_w - 4.0, err, f_rg(12.0), hex_red());
+                                wy += 4.0;
+                            }
+                            let _ = wy;
+                        });
+                }
+            });
+
+        if close {
+            self.wave_settings_open = false;
         }
         if let Some(m) = mood_pick {
             self.store.state.wave_mood = m;
@@ -4731,41 +5533,61 @@ impl TishoraApp {
         }
         if let Some(genre_id) = genre_pick {
             if current_source == "vk" {
-                self.store.state.wave_vk_genre = genre_id;
+                if self.store.state.wave_vk_genre != genre_id {
+                    self.store.state.wave_vk_genre = genre_id;
+                    self.store.save();
+                    self.restart_vk_mix(true);
+                }
             } else {
                 self.store.state.wave_yandex_genre = genre_id;
+                self.store.save();
+                self.restart_wave_provider();
             }
+        }
+        if let Some(mid) = vk_mix_pick {
+            let target = vk_mix_id_or_default(&mid);
+            if target != current_mix {
+                self.store.state.wave_vk_mix_id = target.to_string();
+                self.store.save();
+                // У другого микса свои категории и свой сохранённый выбор.
+                self.vk_mix_settings.clear();
+                self.restart_vk_mix(true);
+            }
+        }
+        if vk_reset {
+            let map = if current_mix == api::VK_MIX_MY_MUSIC {
+                &mut self.store.state.wave_vk_my_music_options
+            } else {
+                &mut self.store.state.wave_vk_options
+            };
+            map.clear();
             self.store.save();
-            self.restart_wave_provider();
+            self.restart_vk_mix(true);
         }
         if let Some((category, option)) = vk_option_toggle {
-            let options = self.store.state.wave_vk_options.entry(category.clone()).or_default();
+            let map = if current_mix == api::VK_MIX_MY_MUSIC {
+                &mut self.store.state.wave_vk_my_music_options
+            } else {
+                &mut self.store.state.wave_vk_options
+            };
+            let options = map.entry(category.clone()).or_default();
             if let Some(index) = options.iter().position(|id| id == &option) {
                 options.remove(index);
             } else {
                 options.push(option);
             }
             if options.is_empty() {
-                self.store.state.wave_vk_options.remove(&category);
+                // Все опции категории сняты — VK применит выбор по умолчанию.
+                map.remove(&category);
             }
             self.store.save();
-            self.restart_wave_provider();
-        }
-        if let Some(i) = play_idx {
-            if let Some(t) = tracks.get(i) {
-                let id = t.id.clone();
-                self.pulse_play = Some(Instant::now());
-                let _ = id;
-                self.play_context(&tracks, i);
-            }
+            self.restart_vk_mix(true);
         }
     }
 
     fn view_home(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let w = ui.available_width();
-        // Avoid cloning the complete integrated libraries on every animated frame.
-        // Build owned tracks only if the user actually presses Play all.
         let track_count = self.store.providers.yandex_lib.tracks.len()
             + self.store.providers.vk_lib.tracks.len()
             + self.store.providers.spotify_lib.tracks.len()
@@ -4775,175 +5597,81 @@ impl TishoraApp {
         let conn = self.store.connected_ids().len();
         let cur = self.now_track();
         let mut go: Option<View> = None;
+        let mut settings_pick: Option<SettingsTab> = None;
         let mut play_all = false;
         let mut play_pick: Option<(Vec<Track>, usize)> = None;
-        let mut theme_pick: Option<&'static str> = None;
         self.ensure_wave(track_count);
-        let time = ui.ctx().input(|i| i.time);
-        let htime = time as f32;
         let t_enter = self.home_enter.elapsed().as_secs_f32();
-        let enter = |delay: f32| ease_out_cubic(((t_enter - delay) / 0.5).clamp(0.0, 1.0));
+        let enter = |delay: f32| ease_out_cubic(((t_enter - delay) / 0.45).clamp(0.0, 1.0));
 
-        // ---------------- Hero
-        let hero_h = 422.0;
-        let (hero_r, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
-        let p = ui.painter().clone();
+        // ---------------- Шапка: приветствие, заголовок и действия — без тяжёлой hero-панели
+        ui.add_space(22.0);
         ui.set_opacity(enter(0.0));
-        rrect(&p, hero_r, 16, pal.surface, pal.border);
-        let pad = (hero_r.width() * 0.045).clamp(26.0, 44.0);
-        let wide = hero_r.width() >= 880.0;
-        let disc_sz = if wide {
-            (hero_r.height() * 0.60).clamp(190.0, 256.0)
-        } else {
-            (hero_r.width() * 0.22).clamp(128.0, 190.0)
-        };
-        let disc_left = if wide {
-            hero_r.right() - pad - 64.0 - disc_sz
-        } else {
-            hero_r.right() - pad - disc_sz
-        };
-        let disc_c_base = pos2(disc_left + disc_sz * 0.5, hero_r.center().y);
-
-        // Мягкие световые пятна, плавно дышащие за обложкой.
-        let halo = p.with_clip_rect(hero_r);
-        radial_glow(
-            &halo,
-            pos2(
-                disc_c_base.x + (htime * 0.33).sin() * 16.0,
-                disc_c_base.y + (htime * 0.41).cos() * 12.0,
-            ),
-            disc_sz * 1.02,
-            alpha(pal.accent, 0.11 + 0.03 * (htime * 0.8).sin()),
+        let p = ui.painter().clone();
+        let head_h = 158.0;
+        let (head_r, _) = ui.allocate_exact_size(vec2(w, head_h), Sense::hover());
+        let hx = head_r.left() + 2.0;
+        p.text(pos2(hx, head_r.top() + 8.0), Align2::LEFT_CENTER, greeting_date_line(), f_rg(12.5), text3(&pal));
+        p.text(pos2(hx, head_r.top() + 38.0), Align2::LEFT_CENTER, "Твоя музыка", f_bold(30.0), pal.text);
+        p.text(
+            pos2(hx, head_r.top() + 68.0),
+            Align2::LEFT_CENTER,
+            "Яндекс Музыка, VK Музыка, Spotify и локальные файлы — в одном плеере.",
+            f_rg(13.5),
+            pal.text2,
         );
-        radial_glow(
-            &halo,
-            pos2(
-                disc_c_base.x - (htime * 0.27 + 1.0).sin() * 22.0,
-                disc_c_base.y + (htime * 0.36 + 0.6).sin() * 16.0,
-            ),
-            disc_sz * 0.88,
-            alpha(pal.accent2, 0.09 + 0.025 * (htime * 0.7 + 1.0).sin()),
-        );
-
-        let copy_left = hero_r.left() + pad;
-        let copy_right = if wide { disc_left - 44.0 } else { disc_left - 16.0 };
-        let copy_w = (copy_right - copy_left).max(220.0);
-        let copy_top = hero_r.top() + pad - 4.0;
-
-        // Надзаголовок с датой
-        let dot_pulse = 0.5 + 0.5 * (htime * 2.2).sin();
-        p.circle_filled(pos2(copy_left + 4.0, copy_top + 7.0), 5.5 + 2.5 * dot_pulse, alpha(pal.accent, 0.18));
-        p.circle_filled(pos2(copy_left + 4.0, copy_top + 7.0), 3.5, pal.accent);
-        p.text(pos2(copy_left + 15.0, copy_top + 7.0), Align2::LEFT_CENTER, greeting_date_line(), f_sb(12.5), pal.text2);
-
-        // Заголовок
-        let ts = if copy_w < 430.0 { 34.0 } else { 42.0 };
-        let lh = ts * 1.12;
-        let title_top = copy_top + 32.0;
-        p.text(pos2(copy_left, title_top), Align2::LEFT_TOP, "Твоя музыка.", f_bold(ts), pal.text);
-        p.text(pos2(copy_left, title_top + lh), Align2::LEFT_TOP, "Ничего лишнего.", f_bold(ts), pal.accent);
-
-        // Подпись
-        let sub_y = title_top + lh * 2.0 + 16.0;
-        let sub_text = "Tishora играет только вашу музыку: из Яндекс Музыки, VK Музыки и Spotify, а ещё локальные файлы с этого компьютера.";
-        let sub_w = (copy_w - 4.0).min(380.0).max(180.0);
-        let sub_h = paragraph(ui, pos2(copy_left, sub_y), sub_w, sub_text, f_rg(13.5), pal.text2);
-
-        // Кнопки
-        let btn_y = sub_y + sub_h + 22.0;
-        let bh = 42.0;
-        let mut bx = copy_left;
+        let btn_y = head_r.top() + 92.0;
+        let bh = 38.0;
+        let mut bx = hx;
         {
             let specs: [(&str, &str, BK, bool, u8); 3] = [
                 ("Слушать музыку", IC_PLAY, BK::Primary, track_count > 0, 0),
                 ("Сервисы", IC_PLUG, BK::Glass, true, 1),
                 ("Что нового", IC_SPARKLES, BK::Ghost, true, 2),
             ];
-            // На узкой ширине поджимаем отступы и шрифт, чтобы все три кнопки поместились в колонку.
-            let btn_fs = if copy_w < 480.0 { 12.0 } else { 13.5 };
-            let btn_pad = if copy_w < 480.0 { 13.0 } else { 20.0 };
+            let btn_fs = 13.0;
             for (label, glyph, kind, en, tag) in specs {
-                let bw = 22.0 + text_w(ui, label, f_sb(btn_fs)) + btn_pad * 2.0;
+                let bw = 14.0 + 7.0 + text_w(ui, label, f_sb(btn_fs)) + 32.0;
                 let br = Rect::from_min_size(pos2(bx, btn_y), vec2(bw, bh));
                 if paint_btn(ui, &pal, Id::new(("hero-btn", tag)), br, label, Some(glyph), kind, en, btn_fs, 9).clicked() {
                     match tag {
                         0 => play_all = true,
-                        1 => go = Some(View::Services),
-                        _ => go = Some(View::Versions),
+                        1 => settings_pick = Some(SettingsTab::Integrations),
+                        _ => settings_pick = Some(SettingsTab::Updates),
                     }
                 }
                 bx += bw + 8.0;
             }
         }
-
-        // Показатели
-        let stats_y = btn_y + bh + 26.0;
-        let stats = [
-            (track_count.to_string(), "треков в библиотеке"),
-            (format!("{}/3", conn), "сервисов"),
-            (THEMES.len().to_string(), "тем"),
-            ("8".to_string(), "EQ-пресетов"),
-        ];
-        let mut sx = copy_left;
-        for (num, label) in &stats {
-            p.text(pos2(sx, stats_y + 9.0), Align2::LEFT_CENTER, num, f_bold(20.0), pal.text);
-            p.text(pos2(sx, stats_y + 31.0), Align2::LEFT_CENTER, *label, f_rg(11.5), text3(&pal));
-            let cw = text_w(ui, num, f_bold(20.0)).max(text_w(ui, label, f_rg(11.5)));
-            sx += cw + 28.0;
-        }
-
-        // Визуал справа: парящая обложка с орбитами и плитки сервисов
-        let float_y = (htime * 0.85).sin() * 5.0;
-        let disc_c = pos2(disc_c_base.x, disc_c_base.y + float_y);
-        let disc_r = Rect::from_center_size(disc_c, vec2(disc_sz, disc_sz));
-        let orbit_r = disc_sz * 0.5 + 15.0;
-        stroke_arc(&p, disc_c, orbit_r, htime * 0.55, 1.15, Stroke::new(1.6, alpha(pal.accent, 0.42)));
-        stroke_arc(&p, disc_c, orbit_r, -htime * 0.38 + 2.2, 0.85, Stroke::new(1.6, alpha(pal.accent2, 0.38)));
-        let oa = htime * 0.75 + 0.4;
-        p.circle_filled(pos2(disc_c.x + orbit_r * oa.cos(), disc_c.y + orbit_r * oa.sin()), 3.2, pal.accent);
-        let oa2 = -htime * 0.52 + 2.8;
-        p.circle_filled(
-            pos2(disc_c.x + orbit_r * oa2.cos(), disc_c.y + orbit_r * oa2.sin()),
-            2.4,
-            alpha(pal.accent2, 0.85),
+        let stats_y = btn_y + bh + 20.0;
+        let stats_line = format!(
+            "{} · {} из 3 сервисов · {} тем · 8 EQ-пресетов",
+            tracks_word(track_count),
+            conn,
+            THEMES.len()
         );
-        let (h_cov, h_tint, h_label) = match &cur {
-            Some(t) => (t.cover.clone(), prov_tint(&t.provider), first_letter(&t.title)),
-            None => (String::new(), Color32::TRANSPARENT, "@logo".to_string()),
-        };
-        self.draw_cover(&p, disc_r, 16, &h_cov, h_tint, &h_label, pal.surface);
-        let ts2 = 38.0;
-        // На широкой сцене боковые плитки выступают за обложку, на узкой — остаются внутри карточки.
-        let tiles = if wide {
-            [
-                ("yandex", pos2(disc_r.left() - ts2 + 2.0, disc_r.top() + 2.0), 0.0f32),
-                ("spotify", pos2(disc_r.right() + 22.0, disc_r.top() + 6.0), 1.7),
-                ("vk", pos2(disc_r.left() - ts2 - 16.0, disc_r.bottom() - ts2 - 4.0), 3.1),
-            ]
-        } else {
-            [
-                ("yandex", pos2(disc_r.left() - ts2 * 0.72, disc_r.top() + 2.0), 0.0f32),
-                ("spotify", pos2(disc_r.right() - ts2 * 0.5, disc_r.top() - 10.0), 1.7),
-                ("vk", pos2(disc_r.left() - ts2 * 0.72, disc_r.bottom() - ts2 - 2.0), 3.1),
-            ]
-        };
-        for (id, tl, ph) in tiles {
-            let tl = pos2(tl.x + (htime * 0.6 + ph).cos() * 2.0, tl.y + (htime * 0.9 + ph).sin() * 4.5);
-            let r = Rect::from_min_size(tl, vec2(ts2, ts2));
-            let halo = r.expand(4.0);
-            p.rect_filled(halo, CornerRadius::same(14), pal.surface);
-            self.logo_tile(&p, r, id, 10, 0.20);
+        p.text(
+            pos2(hx, stats_y),
+            Align2::LEFT_CENTER,
+            ellipsize(ui, &stats_line, &f_rg(12.0), (w - 8.0).max(80.0)),
+            f_rg(12.0),
+            text3(&pal),
+        );
+        // Тихая подпись о текущем треке справа — только если трек уже выбран.
+        if let Some(t) = &cur {
+            let label = format!("Сейчас: {} — {}", t.title, t.artist);
+            let fit = ellipsize(ui, &label, &f_rg(12.0), (w * 0.4).max(120.0));
+            p.text(pos2(head_r.right() - 2.0, head_r.top() + 68.0), Align2::RIGHT_CENTER, fit, f_rg(12.0), pal.text2);
         }
         ui.set_opacity(1.0);
 
         // ---------------- Моя волна
-        ui.add_space(14.0);
+        ui.add_space(6.0);
         ui.set_opacity(enter(0.08));
         self.home_wave(ui);
         ui.set_opacity(1.0);
 
         // ---------------- Продолжить
-        ui.add_space(6.0);
         if !recent.is_empty() {
             ui.set_opacity(enter(0.16));
             if section_head(ui, &pal, "Продолжить", Some("Вы недавно слушали"), Some("История")) {
@@ -4969,116 +5697,21 @@ impl TishoraApp {
             ui.set_opacity(1.0);
         }
 
-        // ---------------- Сервисы
-        ui.add_space(10.0);
-        ui.set_opacity(enter(0.28));
-        let svc_title = if conn > 0 { "Ваши сервисы" } else { "С чего начать" };
-        let svc_sub = if conn > 0 { "Нажмите на сервис, чтобы открыть настройки" } else { "Подключите любой сервис — и плеер откроется" };
-        section_head(ui, &pal, svc_title, Some(svc_sub), None);
-        if self.svc_tiles(ui) {
-            go = Some(View::Services);
-        }
-        ui.set_opacity(1.0);
-
-        // ---------------- Нижние панели
-        ui.add_space(28.0);
-        ui.set_opacity(enter(0.34));
-        let p = ui.painter().clone();
-        let duo_gap = 26.0;
-        let side_w = ((w - duo_gap) * 0.75 / 2.4).clamp(226.0, 330.0);
-        let main_w = w - duo_gap - side_w;
-        let spad = 18.0;
-        let h3_font = f_sb(13.5);
-        let p_font = f_rg(12.5);
-        let main_inner = main_w - spad * 2.0;
-        let main_txt = "Добавьте MP3, WAV, FLAC, OGG или M4A с этого компьютера — они останутся в Tishora и никуда не отправятся.";
-        let main_ph = measure_h(ui, main_txt, p_font.clone(), main_inner);
-        let main_h = spad + 20.0 + 8.0 + main_ph + 14.0 + 38.0 + spad;
-        let side_inner = side_w - spad * 2.0;
-        let s1_txt = "Восемь спокойных акцентов и светлая тема. Выберите настроение — интерфейс изменится сразу.";
-        let s1_ph = measure_h(ui, s1_txt, p_font.clone(), side_inner);
-        let s1_h = spad + 20.0 + 8.0 + s1_ph + 12.0 + 26.0 + 12.0 + 38.0 + spad;
-        let s2_txt = format!("Версия {}: коротко о том, что изменилось в Tishora.", APP_VERSION);
-        let s2_ph = measure_h(ui, &s2_txt, p_font.clone(), side_inner);
-        let s2_h = spad + 20.0 + 8.0 + s2_ph + 12.0 + 38.0 + spad;
-        let duo_h = main_h.max(s1_h + 14.0 + s2_h);
-        let (area, _) = ui.allocate_exact_size(vec2(w, duo_h), Sense::hover());
-
-        // Левая панель — локальные файлы
-        let main_r = Rect::from_min_size(area.min, vec2(main_w, main_h));
-        rrect(&p, main_r, 12, pal.surface, pal.border);
-        {
-            let hx = main_r.left() + spad;
-            let hy = main_r.top() + spad + 10.0;
-            icon(&p, pos2(hx + 8.0, hy), 15.5, IC_FOLDER, text3(&pal));
-            p.text(pos2(hx + 20.0, hy), Align2::LEFT_CENTER, "Локальные файлы", h3_font.clone(), pal.text);
-            paragraph(ui, pos2(hx, main_r.top() + spad + 28.0), main_inner, main_txt, p_font.clone(), pal.text2);
-            let btn_y = main_r.top() + spad + 28.0 + main_ph + 14.0;
-            let label = "Открыть локальные файлы";
-            let bw = 15.0 + 7.0 + text_w(ui, label, f_sb(13.0)) + 40.0;
-            let br = Rect::from_min_size(pos2(hx, btn_y), vec2(bw, 38.0));
-            if paint_btn(ui, &pal, Id::new("duo-local"), br, label, Some(IC_UPLOAD), BK::Glass, true, 13.0, 9).clicked() {
-                go = Some(View::Local);
+        // ---------------- Сервисы (пока подключены не все)
+        if conn < 3 {
+            ui.add_space(10.0);
+            ui.set_opacity(enter(0.28));
+            let svc_title = if conn > 0 { "Ваши сервисы" } else { "С чего начать" };
+            let svc_sub = if conn > 0 { "Нажмите на сервис, чтобы открыть настройки" } else { "Подключите любой сервис — и плеер откроется" };
+            section_head(ui, &pal, svc_title, Some(svc_sub), None);
+            if self.svc_tiles(ui) {
+                settings_pick = Some(SettingsTab::Integrations);
             }
-        }
-
-        // Правая панель 1 — студия тем
-        let s1_r = Rect::from_min_size(pos2(area.right() - side_w, area.top()), vec2(side_w, s1_h));
-        rrect(&p, s1_r, 12, pal.surface, pal.border);
-        let sx = s1_r.left() + spad;
-        let sy = s1_r.top() + spad + 10.0;
-        icon(&p, pos2(sx + 8.0, sy), 15.5, IC_PALETTE, text3(&pal));
-        p.text(pos2(sx + 20.0, sy), Align2::LEFT_CENTER, "Студия тем", h3_font.clone(), pal.text);
-        paragraph(ui, pos2(sx, s1_r.top() + spad + 28.0), side_inner, s1_txt, p_font.clone(), pal.text2);
-        let dots_y = s1_r.top() + spad + 28.0 + s1_ph + 12.0 + 13.0;
-        let dot_gap = 7.0_f32;
-        let dot_sz = 26.0_f32;
-        let row_w = 8.0 * dot_sz + 7.0 * dot_gap;
-        let dots_x = sx + ((side_inner - row_w) * 0.5).max(0.0);
-        for (i, (id, _name)) in THEMES.iter().enumerate() {
-            let dr = Rect::from_min_size(pos2(dots_x + i as f32 * (dot_sz + dot_gap), dots_y - 13.0), vec2(dot_sz, dot_sz));
-            let dresp = ui.interact(dr, Id::new(("duo-dot", i)), Sense::click());
-            let tp = theme::palette(id);
-            let sel = self.store.state.theme == *id;
-            let c = dr.center();
-            p.circle_filled(c, 12.5, tp.bg);
-            let stroke_col = if sel { pal.accent } else if dresp.hovered() { pal.text2 } else { pal.border };
-            p.circle_stroke(c, 12.5, Stroke::new(if sel { 2.0 } else { 1.0 }, stroke_col));
-            p.circle_filled(c + vec2(-2.0, -1.0), 6.5, tp.accent);
-            p.circle_filled(c + vec2(2.5, 2.0), 4.5, tp.accent2);
-            if dresp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            }
-            if dresp.clicked() && !sel {
-                theme_pick = Some(id);
-            }
-        }
-        let s1_btn_y = s1_r.top() + spad + 28.0 + s1_ph + 12.0 + 26.0 + 12.0;
-        let s1_btn = Rect::from_min_size(pos2(sx, s1_btn_y), vec2(side_inner, 38.0));
-        if paint_btn(ui, &pal, Id::new("duo-theme"), s1_btn, "Открыть студию", Some(IC_SPARKLES), BK::Glass, true, 13.0, 9).clicked() {
-            go = Some(View::Settings);
-        }
-
-        // Правая панель 2 — что нового
-        let s2_r = Rect::from_min_size(pos2(area.right() - side_w, area.top() + s1_h + 14.0), vec2(side_w, s2_h));
-        rrect(&p, s2_r, 12, pal.surface, pal.border);
-        let sx2 = s2_r.left() + spad;
-        let sy2 = s2_r.top() + spad + 10.0;
-        icon(&p, pos2(sx2 + 8.0, sy2), 15.5, IC_SPARKLES, text3(&pal));
-        p.text(pos2(sx2 + 20.0, sy2), Align2::LEFT_CENTER, "Что нового", h3_font.clone(), pal.text);
-        paragraph(ui, pos2(sx2, s2_r.top() + spad + 28.0), side_inner, &s2_txt, p_font.clone(), pal.text2);
-        let s2_btn_y = s2_r.top() + spad + 28.0 + s2_ph + 12.0;
-        let s2_btn = Rect::from_min_size(pos2(sx2, s2_btn_y), vec2(side_inner, 38.0));
-        if paint_btn(ui, &pal, Id::new("duo-vers"), s2_btn, "Смотреть изменения", Some(IC_SPARKLES), BK::Ghost, true, 13.0, 9).clicked() {
-            go = Some(View::Versions);
+            ui.set_opacity(1.0);
         }
 
         // ---------------- Действия после отрисовки
         ui.set_opacity(1.0);
-        if let Some(id) = theme_pick {
-            self.store.state.theme = id.to_string();
-            self.store.save();
-        }
         if let Some((list, idx)) = play_pick {
             self.play_context(&list, idx);
         }
@@ -5098,6 +5731,9 @@ impl TishoraApp {
         if let Some(v) = go {
             self.go(v);
         }
+        if let Some(tab) = settings_pick {
+            self.open_settings(tab);
+        }
     }
 
     // -------------------------------------------------------------- история
@@ -5107,6 +5743,7 @@ impl TishoraApp {
         let tracks = recent_tracks(&self.store);
         let mut play_all = false;
         page_head(ui, &pal, "История", "Вы недавно слушали", "Треки, которые вы включали последними.");
+        self.library_tabs(ui, 2);
         ui.horizontal(|ui| {
             if inline_btn(ui, &pal, Id::new("recent-play"), "Слушать всё", Some(IC_PLAY), BK::Primary, !tracks.is_empty()) {
                 play_all = true;
@@ -5233,7 +5870,7 @@ impl TishoraApp {
             self.empty_note(ui, "Пока не подключён ни один сервис — поиску негде искать.");
             ui.add_space(12.0);
             if inline_btn(ui, &pal, Id::new("search-connect"), "Подключить сервис", Some(IC_PLUG), BK::Primary, true) {
-                self.go(View::Services);
+                self.open_settings(SettingsTab::Integrations);
             }
             return;
         }
@@ -5348,11 +5985,12 @@ impl TishoraApp {
             "Вся ваша музыка",
             "Треки и плейлисты подключённых сервисов",
         );
+        self.library_tabs(ui, 0);
         if !self.store.has_connected() {
             self.empty_note(ui, "Сервисы не подключены. Подключите сервис или добавьте локальные файлы.");
             ui.add_space(12.0);
             if inline_btn(ui, &pal, Id::new("lib-connect"), "Подключить сервис", Some(IC_PLUG), BK::Primary, true) {
-                self.go(View::Services);
+                self.open_settings(SettingsTab::Integrations);
             }
             return;
         }
@@ -5436,6 +6074,7 @@ impl TishoraApp {
         let tracks = self.store.liked_tracks();
         let mut play_all = false;
         page_head(ui, &pal, "Мне нравится", "Любимые треки", "Треки, которые вы отметили сердечком");
+        self.library_tabs(ui, 1);
         ui.horizontal(|ui| {
             if inline_btn(ui, &pal, Id::new("liked-play"), "Слушать всё", Some(IC_PLAY), BK::Primary, !tracks.is_empty()) {
                 play_all = true;
@@ -5467,6 +6106,7 @@ impl TishoraApp {
             "Музыка с компьютера",
             "MP3, WAV, FLAC, OGG, M4A и AAC с вашего компьютера — без загрузки в интернет",
         );
+        self.library_tabs(ui, 3);
         ui.horizontal(|ui| {
             if inline_btn(ui, &pal, Id::new("local-add"), "Добавить файлы", Some(IC_PLUS), BK::Primary, true) {
                 add = true;
@@ -5496,20 +6136,17 @@ impl TishoraApp {
         }
     }
 
-    fn view_services(&mut self, ui: &mut Ui) {
+    fn settings_integrations(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let conn = self.store.connected_ids().len();
-        page_head(
-            ui,
-            &pal,
-            "Сервисы",
-            "Сервисы и интеграции",
-            "Подключите сервисы — и ваша музыка появится в Tishora. Можно подключить все три.",
-        );
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             inline_pill(ui, &pal, &format!("Подключено {} из 3 сервисов", conn), conn > 0, Some(IC_PLUG));
             ui.add_space(2.0);
-            ui.label(RichText::new("Токены хранятся только на этом компьютере").font(f_rg(12.0)).color(text3(&pal)));
+            ui.label(
+                RichText::new("Токены хранятся только на этом компьютере")
+                    .font(f_rg(12.0))
+                    .color(text3(&pal)),
+            );
         });
         ui.add_space(14.0);
         for id in PROV_IDS {
@@ -5518,7 +6155,7 @@ impl TishoraApp {
         }
         self.muted_line(
             ui,
-            "Токены и настройки хранятся только на вашем компьютере и отправляются только в API самих сервисов. Локальные файлы добавляются на странице «Локальные файлы».",
+            "Токены и настройки хранятся только на вашем компьютере и отправляются только в API самих сервисов. Локальные файлы добавляются в разделе «Библиотека → Локальные файлы».",
         );
     }
 
@@ -5614,15 +6251,7 @@ impl TishoraApp {
         let mut yandex_reopen = false;
         let mut spotify_cancel = false;
 
-        let stroke = if connected { alpha(pal.accent, 0.35) } else { pal.border };
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, stroke))
-            .shadow(glass_shadow(&pal))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        glass_card(ui, &pal, 16, if connected { 0.05 } else { 0.0 }, 18, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 let w = ui.available_width();
                 let desc_w = (w - 70.0).max(120.0);
@@ -5918,138 +6547,166 @@ impl TishoraApp {
         self.toast(format!("{} отключён. Данные аккаунта удалены с устройства.", prov_name(id)));
     }
 
-    fn view_versions(&mut self, ui: &mut Ui) {
-        let pal = self.pal;
-        let info = self.update.info.clone();
-        page_head(
-            ui,
-            &pal,
-            "Что нового",
-            "История версий Tishora",
-            &format!("Версия {}: коротко о том, что изменилось в Tishora", APP_VERSION),
+    /// Спокойные underline-вкладки: без капсул и подложек, активная вкладка
+    /// подчёркнута акцентной линией. Возвращает индекс вкладки, по которой кликнули.
+    fn glass_segments(
+        ui: &mut Ui,
+        pal: &Palette,
+        id_salt: &str,
+        labels: &[&str],
+        glyphs: Option<&[&str]>,
+        active: usize,
+        _max_w: f32,
+    ) -> Option<usize> {
+        if labels.is_empty() {
+            return None;
+        }
+        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.line_segment(
+            [pos2(outer.left(), outer.bottom() - 0.5), pos2(outer.right(), outer.bottom() - 0.5)],
+            Stroke::new(1.0, pal.border),
         );
-        if let Some(info) = &info {
-            let mut open_dialog = false;
-            Frame::new()
-                .fill(mix(pal.surface, pal.accent, 0.10))
-                .corner_radius(CornerRadius::same(14))
-                .inner_margin(Margin::same(16))
-                .stroke(Stroke::new(1.0, alpha(pal.accent, 0.40)))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(format!("Доступна версия {}", info.version)).font(f_sb(15.0)).color(pal.text));
-                            ui.label(
-                                RichText::new("Нажмите «Обновить» — Tishora скачает, проверит и установит новую версию сама.")
-                                    .font(f_rg(12.5))
-                                    .color(pal.text2),
-                            );
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let label = format!("Обновить до {}", info.version);
-                            let bw = 15.0 + 7.0 + text_w(ui, &label, f_sb(13.0)) + 38.0;
-                            let (r, _) = ui.allocate_exact_size(vec2(bw, 38.0), Sense::hover());
-                            if paint_btn(ui, &pal, Id::new("ver-update"), r, &label, Some(IC_DOWNLOAD), BK::Primary, true, 13.0, 9).clicked() {
-                                open_dialog = true;
-                            }
-                        });
-                    });
-                });
-            if open_dialog {
-                self.update_dialog = true;
+        let n = labels.len();
+        let active = active.min(n - 1);
+        let font = f_sb(13.0);
+        let widths: Vec<f32> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let iw = if glyphs.and_then(|g| g.get(i)).is_some() { 20.0 } else { 0.0 };
+                text_w(ui, label, font.clone()) + iw + 22.0
+            })
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>() + 4.0 * (n as f32 - 1.0);
+        let mut x = outer.left() + ((outer.width() - total) * 0.0);
+        let mut picked = None;
+        for (i, label) in labels.iter().enumerate() {
+            let w = widths[i];
+            let r = Rect::from_min_size(pos2(x, outer.top()), vec2(w, outer.height() - 1.0));
+            let resp = ui.interact(r, Id::new((id_salt, "tab", i)), Sense::click());
+            let hv = ui
+                .ctx()
+                .animate_bool_with_time(Id::new((id_salt, "tab-hv", i)), resp.hovered(), 0.14);
+            let sel = i == active;
+            let glyph = glyphs.and_then(|g| g.get(i).copied());
+            let col = if sel { pal.text } else { mix(pal.text2, pal.text, hv) };
+            let left = r.left() + 8.0;
+            let mut tx = left;
+            if let Some(g) = glyph {
+                icon(&p, pos2(tx + 7.0, r.center().y), 13.0, g, if sel { pal.accent } else { col });
+                tx += 20.0;
             }
-            ui.add_space(16.0);
+            p.text(pos2(tx, r.center().y), Align2::LEFT_CENTER, *label, font.clone(), col);
+            if sel {
+                let ur = Rect::from_min_size(pos2(left, r.bottom() - 1.5), vec2(w - 16.0, 2.0));
+                p.rect_filled(ur, CornerRadius::same(1), pal.accent);
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if resp.clicked() && i != active {
+                picked = Some(i);
+            }
+            x += w + 4.0;
         }
-        for rel in CHANGELOG {
-            let current = rel.version == APP_VERSION;
-            Frame::new()
-                .fill(pal.surface)
-                .corner_radius(CornerRadius::same(16))
-                .inner_margin(Margin::same(18))
-                .stroke(Stroke::new(1.0, if current { alpha(pal.accent, 0.40) } else { pal.border }))
-                .shadow(glass_shadow(&pal))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let w = ui.available_width();
-                    ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(rel.version).font(f_bold(18.0)).color(pal.text));
-                        if current {
-                            inline_pill(ui, &pal, "Сейчас", true, Some(IC_CHECK));
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(rel.date).font(f_rg(12.5)).color(text3(&pal)));
-                        });
-                    });
-                    ui.label(RichText::new(rel.title).font(f_sb(15.5)).color(mix(pal.accent, pal.text, 0.45)));
-                    let sum_h = measure_h(ui, rel.summary, f_rg(13.0), w);
-                    let (sr, _) = ui.allocate_exact_size(vec2(w, sum_h), Sense::hover());
-                    paragraph(ui, sr.min, w, rel.summary, f_rg(13.0), pal.text2);
-                    ui.add_space(3.0);
-                    for ch in rel.changes {
-                        let ch_h = measure_h(ui, ch, f_rg(13.0), (w - 20.0).max(120.0));
-                        let (cr, _) = ui.allocate_exact_size(vec2(w, ch_h), Sense::hover());
-                        ui.painter().circle_filled(pos2(cr.left() + 5.0, cr.top() + 9.0), 2.5, pal.accent);
-                        paragraph(ui, pos2(cr.left() + 18.0, cr.top()), w - 18.0, ch, f_rg(13.0), pal.text2);
-                        ui.add_space(2.0);
-                    }
-                });
-            ui.add_space(14.0);
+        picked
+    }
+
+    fn settings_tabs(&mut self, ui: &mut Ui) {
+        let labels: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
+        let glyphs: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.glyph()).collect();
+        let active = self.settings_tab.index();
+        if let Some(i) = Self::glass_segments(ui, &self.pal, "settings-tabs", &labels, Some(&glyphs), active, 780.0) {
+            self.settings_tab = SettingsTab::ALL[i];
         }
+    }
+
+    fn library_tabs(&mut self, ui: &mut Ui, active: usize) {
+        let labels = ["Обзор", "Мне нравится", "Недавние", "Локальные файлы"];
+        if let Some(i) = Self::glass_segments(ui, &self.pal, "library-tabs", &labels, None, active, 720.0) {
+            let v = [View::Library, View::Liked, View::Recent, View::Local][i];
+            self.go(v);
+        }
+        ui.add_space(4.0);
     }
 
     fn view_settings(&mut self, ui: &mut Ui) {
         let pal = self.pal;
-        page_head(
-            ui,
-            &pal,
-            "Настройки",
-            "Оформление и данные",
-            "Восемь тем, Liquid Glass и данные приложения — всё хранится локально",
-        );
-        section_head(ui, &pal, "Оформление", Some("Выберите тему и степень прозрачности интерфейса"), None);
-        let card_w = ((ui.available_width() - 36.0) / 4.0).max(128.0);
+        let sub = match self.settings_tab {
+            SettingsTab::Appearance => "Темы, фон окна, оформление панелей и Discord Rich Presence",
+            SettingsTab::Integrations => "Яндекс Музыка, VK Музыка и Spotify — подключение и синхронизация",
+            SettingsTab::Updates => "Проверка обновлений и история версий Tishora",
+            SettingsTab::About => "Где хранятся данные, и информация о приложении",
+        };
+        page_head(ui, &pal, "Настройки", self.settings_tab.label(), sub);
+        self.settings_tabs(ui);
+        ui.add_space(14.0);
+        match self.settings_tab {
+            SettingsTab::Appearance => self.settings_appearance(ui),
+            SettingsTab::Integrations => self.settings_integrations(ui),
+            SettingsTab::Updates => self.settings_updates(ui),
+            SettingsTab::About => self.settings_about(ui),
+        }
+    }
+
+    fn settings_appearance(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        let mut bg_changed = false;
+
+        // ---------------- Тема
+        section_head(ui, &pal, "Тема", Some("Восемь спокойных палитр — применяется сразу"), None);
+        let gap = 10.0;
+        let card_w = ((ui.available_width() - gap * 3.0) / 4.0).max(128.0);
+        let card_h = 74.0;
         for chunk in THEMES.chunks(4) {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
+                ui.spacing_mut().item_spacing.x = gap;
                 for (id, name) in chunk {
                     let tp = theme::palette(id);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, 104.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
                     let selected = self.store.state.theme == *id;
+                    let hv = ui
+                        .ctx()
+                        .animate_bool_with_time(Id::new(("theme-card-hv", id)), resp.hovered(), 0.14);
                     let p = ui.painter().clone();
-                    let border_col = if selected { pal.accent } else if resp.hovered() { tp.border_strong } else { tp.border };
+                    let border = if selected {
+                        tp.accent
+                    } else {
+                        mix(tp.border, tp.border_strong, hv)
+                    };
                     p.rect(
                         rect,
-                        CornerRadius::same(12),
+                        CornerRadius::same(10),
                         tp.bg,
-                        Stroke::new(if selected { 2.0 } else { 1.0 }, border_col),
+                        Stroke::new(if selected { 1.6 } else { 1.0 }, border),
                         StrokeKind::Inside,
                     );
-                    let prev = Rect::from_min_size(pos2(rect.left() + 12.0, rect.top() + 12.0), vec2(rect.width() - 24.0, 40.0));
-                    p.rect(prev, CornerRadius::same(8), tp.bg2, Stroke::new(1.0, tp.border), StrokeKind::Inside);
-                    p.circle_filled(pos2(prev.left() + 17.0, prev.center().y), 7.0, tp.accent);
-                    p.circle_filled(pos2(prev.left() + 35.0, prev.center().y), 7.0, tp.accent2);
-                    p.rect_filled(
-                        Rect::from_min_size(pos2(prev.left() + 52.0, prev.center().y - 5.0), vec2((prev.width() - 68.0).max(16.0), 10.0)),
-                        CornerRadius::same(5),
-                        tp.surface2,
-                    );
-                    p.text(pos2(rect.left() + 14.0, rect.bottom() - 22.0), Align2::LEFT_CENTER, *name, f_sb(13.5), tp.text);
+                    let name_fit = ellipsize(ui, name, &f_sb(13.0), (rect.width() - 64.0).max(40.0));
+                    p.text(pos2(rect.left() + 13.0, rect.top() + 23.0), Align2::LEFT_CENTER, name_fit, f_sb(13.0), tp.text);
+                    let kind = if tp.dark { "Тёмная" } else { "Светлая" };
                     p.text(
-                        pos2(rect.right() - 14.0, rect.bottom() - 22.0),
-                        Align2::RIGHT_CENTER,
-                        if tp.dark { "Тёмная" } else { "Светлая" },
+                        pos2(rect.left() + 13.0, rect.top() + 45.0),
+                        Align2::LEFT_CENTER,
+                        kind,
                         f_rg(11.0),
-                        if tp.dark { alpha(tp.text, 0.45) } else { tp.text2 },
+                        if tp.dark { alpha(tp.text, 0.5) } else { tp.text2 },
                     );
+                    // Три точки-образца палитры — в правом нижнем углу, чтобы не теснить подпись.
+                    for (k, col) in [tp.accent, tp.accent2, alpha(tp.text, 0.45)].iter().enumerate() {
+                        p.circle_filled(
+                            pos2(rect.right() - 15.0 - (2 - k) as f32 * 11.0, rect.bottom() - 15.0),
+                            3.3,
+                            *col,
+                        );
+                    }
                     if selected {
-                        let c = pos2(rect.left() + rect.width() - 21.0, rect.top() + 21.0);
-                        p.circle_filled(c, 9.5, pal.accent);
-                        icon(&p, c, 10.5, IC_CHECK, pal.on_accent);
+                        let c = pos2(rect.right() - 16.0, rect.top() + 17.0);
+                        p.circle_filled(c, 8.0, tp.accent);
+                        icon(&p, c, 9.0, IC_CHECK, tp.on_accent);
                     }
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -6060,392 +6717,495 @@ impl TishoraApp {
                     }
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(10.0);
         }
-        ui.add_space(10.0);
 
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, pal.border))
-            .shadow(glass_shadow(&pal))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
-                ui.label(RichText::new("Стиль интерфейса").font(f_sb(16.0)).color(pal.text));
+        // ---------------- Стиль панелей
+        ui.add_space(6.0);
+        glass_card(ui, &pal, 14, 0.0, 18, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.label(RichText::new("Стиль панелей").font(f_sb(15.5)).color(pal.text));
+            ui.add(
+                Label::new(
+                    RichText::new(
+                        "«Плотные» — ровные непрозрачные поверхности. «Мягкие» (Liquid Glass) слегка пропускают фон окна и хорошо смотрятся вместе с картинкой на фоне.",
+                    )
+                    .font(f_rg(12.5))
+                    .color(pal.text2),
+                )
+                .wrap(),
+            );
+            ui.add_space(2.0);
+            let style_labels = ["Плотные", "Мягкие · Liquid Glass"];
+            let style_active = usize::from(self.store.state.liquid_glass);
+            if let Some(i) = Self::glass_segments(ui, &pal, "style-seg", &style_labels, None, style_active, 440.0) {
+                self.store.state.liquid_glass = i == 1;
+                self.store.save();
+            }
+            ui.add_space(2.0);
+            let dark_changed = ui.checkbox(
+                &mut self.store.state.dark_mode,
+                RichText::new("Тёмная тема").font(f_rg(12.5)).color(pal.text),
+            );
+            if dark_changed.changed() {
+                self.store.save();
+            }
+            if self.store.state.liquid_glass {
+                ui.add_space(6.0);
+                ui.label(RichText::new("Оттенок стекла").font(f_sb(12.5)).color(pal.text));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    let swatch = |ui: &mut Ui, index: usize, name: &str, color: Color32, selected: bool| -> bool {
+                        let (rect, response) = ui.allocate_exact_size(vec2(110.0, 32.0), Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            return false;
+                        }
+                        let hv = ui
+                            .ctx()
+                            .animate_bool_with_time(Id::new(("glass-swatch-hv", index)), response.hovered(), 0.14);
+                        let painter = ui.painter().clone();
+                        let fill = if selected {
+                            alpha(color, 0.10)
+                        } else {
+                            mix(Color32::TRANSPARENT, alpha(pal.text, 0.015), hv)
+                        };
+                        painter.rect_filled(rect, CornerRadius::same(8), fill);
+                        let stroke = if selected {
+                            alpha(color, 0.70)
+                        } else {
+                            mix(pal.border, alpha(pal.text, 0.06), hv)
+                        };
+                        painter.rect(
+                            rect,
+                            CornerRadius::same(8),
+                            Color32::TRANSPARENT,
+                            Stroke::new(1.0, stroke),
+                            StrokeKind::Inside,
+                        );
+                        painter.circle_filled(pos2(rect.left() + 15.0, rect.center().y), 5.5, color);
+                        painter.text(
+                            pos2(rect.left() + 27.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            name,
+                            f_sb(12.0),
+                            if selected { pal.text } else { pal.text2 },
+                        );
+                        if selected {
+                            icon(&painter, pos2(rect.right() - 13.0, rect.center().y), 10.0, IC_CHECK, pal.text);
+                        }
+                        if response.hovered() {
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        response.clicked() && !selected
+                    };
+                    for (index, (name, value)) in theme::GLASS_SWATCHES.iter().enumerate() {
+                        let selected = self.store.state.glass_color as usize == index;
+                        let color = theme::hex(*value);
+                        if swatch(ui, index, name, color, selected) {
+                            self.store.state.glass_color = index as u8;
+                            self.store.save();
+                        }
+                    }
+                    let selected = self.store.state.glass_color >= 10;
+                    let color = theme::palette(&self.store.state.theme).accent;
+                    if swatch(ui, 10, "Стандарт", color, selected) {
+                        self.store.state.glass_color = 10;
+                        self.store.save();
+                    }
+                });
+                let slider_row = |ui: &mut Ui, pal: &Palette, label: &str, value: u8, salt: &str, hint: &str| -> u8 {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(label).font(f_sb(12.5)).color(pal.text));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{}%", value)).font(f_sb(12.0)).color(pal.accent));
+                        });
+                    });
+                    let rect = ui.allocate_space(vec2(ui.available_width(), 22.0)).1;
+                    let (response, new_frac) = draw_slider(ui, pal, Id::new(salt), rect, value as f32 / 100.0, true);
+                    let mut out = value;
+                    if response.dragged() || response.drag_stopped() || response.clicked() {
+                        out = (new_frac * 100.0).round() as u8;
+                    }
+                    ui.label(RichText::new(hint).font(f_rg(11.5)).color(pal.text2));
+                    out
+                };
+                let old_matte = self.store.state.glass_matte;
+                let new_matte = slider_row(
+                    ui,
+                    &pal,
+                    "Матовость",
+                    old_matte,
+                    "glass-matte-slider",
+                    "Чем выше значение, тем плотнее панели и меньше сквозь них виден фон.",
+                );
+                if new_matte != old_matte {
+                    self.store.state.glass_matte = new_matte;
+                    self.store.save();
+                }
+                let old_blur = self.store.state.glass_blur;
+                let new_blur = slider_row(
+                    ui,
+                    &pal,
+                    "Выразительность",
+                    old_blur,
+                    "glass-blur-slider",
+                    "Насколько сильно фон просвечивает через мягкие панели.",
+                );
+                if new_blur != old_blur {
+                    self.store.state.glass_blur = new_blur;
+                    self.store.save();
+                }
+            }
+        });
+        ui.add_space(14.0);
+
+        // ---------------- Фон окна
+        glass_card(ui, &pal, 14, 0.0, 18, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Фон окна").font(f_sb(15.5)).color(pal.text));
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new("PNG · JPEG · WebP · BMP · GIF").font(f_rg(11.0)).color(text3(&pal)));
+                });
+            });
+            ui.add(
+                Label::new(
+                    RichText::new(
+                        "Своя картинка на фоне приложения. Панели становятся полупрозрачными, а затемнение помогает тексту оставаться читаемым.",
+                    )
+                    .font(f_rg(12.5))
+                    .color(pal.text2),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+
+            // Превью и путь к файлу
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
+            let p = ui.painter().clone();
+            let thumb = Rect::from_min_size(row.min, vec2(92.0, 56.0));
+            p.rect_filled(thumb, CornerRadius::same(8), mix(pal.surface2, pal.bg, 0.35));
+            if let Some(tex) = &self.bg_tex {
+                let size = tex.size_vec2();
+                let img_aspect = size.x / size.y.max(1.0);
+                let box_aspect = thumb.width() / thumb.height();
+                let uv = if img_aspect > box_aspect {
+                    let w = box_aspect / img_aspect;
+                    let m = (1.0 - w) * 0.5;
+                    Rect::from_min_max(pos2(m, 0.0), pos2(1.0 - m, 1.0))
+                } else {
+                    let h = img_aspect / box_aspect;
+                    let m = (1.0 - h) * 0.5;
+                    Rect::from_min_max(pos2(0.0, m), pos2(1.0, 1.0 - m))
+                };
+                p.with_clip_rect(thumb).image(tex.id(), thumb, uv, Color32::WHITE);
+            } else {
+                icon(&p, thumb.center(), 18.0, IC_FOLDER, text3(&pal));
+            }
+            p.rect(
+                thumb,
+                CornerRadius::same(8),
+                Color32::TRANSPARENT,
+                Stroke::new(1.0, pal.border),
+                StrokeKind::Inside,
+            );
+            let path = self.store.state.bg_image.trim();
+            let (line1, line2, c1, c2) = if path.is_empty() {
+                ("Картинка не выбрана".to_string(), "Нажмите «Выбрать картинку», чтобы добавить свою.".to_string(), pal.text, pal.text2)
+            } else {
+                let fname = std::path::Path::new(path)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_string());
+                (fname, path.to_string(), pal.text, pal.text2)
+            };
+            let tx = thumb.right() + 14.0;
+            let tw = (row.right() - tx - 4.0).max(60.0);
+            p.text(
+                pos2(tx, thumb.center().y - 10.0),
+                Align2::LEFT_CENTER,
+                ellipsize(ui, &line1, &f_sb(13.0), tw),
+                f_sb(13.0),
+                c1,
+            );
+            p.text(
+                pos2(tx, thumb.center().y + 10.0),
+                Align2::LEFT_CENTER,
+                ellipsize(ui, &line2, &f_rg(11.5), tw),
+                f_rg(11.5),
+                c2,
+            );
+
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                if inline_btn(
+                    ui,
+                    &pal,
+                    Id::new("bg-pick"),
+                    if self.store.state.bg_image.trim().is_empty() { "Выбрать картинку" } else { "Заменить картинку" },
+                    Some(IC_FOLDER),
+                    BK::Glass,
+                    true,
+                ) {
+                    if let Some(file) = rfd::FileDialog::new()
+                        .set_title("Выберите картинку для фона")
+                        .add_filter("Изображения", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
+                        .pick_file()
+                    {
+                        self.store.state.bg_image = file.to_string_lossy().to_string();
+                        self.store.save();
+                        bg_changed = true;
+                    }
+                }
+                if !self.store.state.bg_image.trim().is_empty()
+                    && inline_btn(ui, &pal, Id::new("bg-clear"), "Убрать", Some(IC_TRASH), BK::Ghost, true)
+                {
+                    self.store.state.bg_image.clear();
+                    self.store.save();
+                    bg_changed = true;
+                }
+            });
+            if !self.bg_tex_error.is_empty() {
                 ui.label(
-                    RichText::new("Обычная тема остаётся непрозрачной. Liquid Glass добавляет лёгкую прозрачность и цветной акцент.")
+                    RichText::new(&self.bg_tex_error)
+                        .font(f_rg(12.0))
+                        .color(Color32::from_rgb(0xe6, 0x8a, 0x8a)),
+                );
+            }
+
+            // Затемнение фоновой картинки
+            let old_dim = self.store.state.bg_dim.min(100);
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Затемнение фона").font(f_sb(12.5)).color(pal.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{}%", old_dim)).font(f_sb(12.0)).color(pal.accent));
+                });
+            });
+            let slider_rect = ui.allocate_space(vec2(ui.available_width(), 22.0)).1;
+            let (resp, frac) = draw_slider(ui, &pal, Id::new("bg-dim-slider"), slider_rect, old_dim as f32 / 100.0, true);
+            if resp.dragged() || resp.drag_stopped() || resp.clicked() {
+                let new_dim = (frac * 100.0).round().clamp(0.0, 100.0) as u8;
+                if new_dim != old_dim {
+                    self.store.state.bg_dim = new_dim;
+                    self.store.save();
+                }
+            }
+            ui.label(
+                RichText::new("0% — картинка яркая, 100% — почти скрыта затемнением.")
+                    .font(f_rg(11.5))
+                    .color(pal.text2),
+            );
+        });
+        if bg_changed {
+            self.sync_bg_image(ui.ctx());
+        }
+        ui.add_space(14.0);
+
+        // ---------------- Discord RPC: только название и переключатель.
+        glass_card(ui, &pal, 14, 0.0, 18, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Discord RPC").font(f_sb(15.5)).color(pal.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut on = self.store.state.discord_rpc;
+                    if toggle_switch(ui, Id::new("discord-rpc-toggle"), &pal, &mut on) {
+                        self.store.state.discord_rpc = on;
+                        self.store.save();
+                    }
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(if self.store.state.discord_rpc { "Вкл" } else { "Выкл" })
+                            .font(f_rg(12.5))
+                            .color(if self.store.state.discord_rpc { pal.text } else { pal.text2 }),
+                    );
+                });
+            });
+            if self.store.state.discord_rpc {
+                ui.ctx().request_repaint_after(Duration::from_millis(700));
+            }
+        });
+    }
+
+    fn settings_updates(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        // Обновления
+        glass_card(ui, &pal, 16, 0.0, 18, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            ui.label(RichText::new("Обновления").font(f_sb(16.0)).color(pal.text));
+            ui.add(
+                Label::new(
+                    RichText::new(format!("Установлена версия {} (Rust, без WebView-движка).", APP_VERSION))
                         .font(f_rg(12.5))
                         .color(pal.text2),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(!self.store.state.liquid_glass, "Обычная · непрозрачная").clicked()
-                        && self.store.state.liquid_glass
-                    {
-                        self.store.state.liquid_glass = false;
-                        self.store.save();
-                    }
-                    if ui.selectable_label(self.store.state.liquid_glass, "Liquid Glass").clicked()
-                        && !self.store.state.liquid_glass
-                    {
-                        self.store.state.liquid_glass = true;
-                        self.store.save();
-                    }
-                });
-                let dark_changed = ui.checkbox(
-                    &mut self.store.state.dark_mode,
-                    RichText::new("Тёмная тема").font(f_rg(12.5)).color(pal.text),
-                );
-                if dark_changed.changed() {
-                    self.store.save();
+                )
+                .wrap(),
+            );
+            let status = if self.update.checking {
+                "Проверяем обновления…".to_string()
+            } else if let Some(info) = &self.update.info {
+                format!("Доступна версия {}.", info.version)
+            } else if let Some(err) = self.update.error.clone() {
+                err
+            } else if self.update.last_checked.is_some() {
+                format!("У вас последняя версия — {}.", APP_VERSION)
+            } else {
+                "Проверка обновлений ещё не выполнялась.".to_string()
+            };
+            ui.label(RichText::new(status).font(f_rg(13.5)).color(pal.text));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let busy = self.update.checking;
+                if inline_btn(
+                    ui,
+                    &pal,
+                    Id::new("set-check-upd"),
+                    if busy { "Проверка…" } else { "Проверить обновления" },
+                    Some(IC_SYNC),
+                    BK::Primary,
+                    !busy,
+                ) {
+                    self.check_update_async(true);
                 }
-                if self.store.state.liquid_glass {
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("Цвет стекла").font(f_sb(13.0)).color(pal.text));
-                    ui.horizontal_wrapped(|ui| {
-                        for (index, (name, value)) in theme::GLASS_SWATCHES.iter().enumerate() {
-                            let (rect, response) = ui.allocate_exact_size(vec2(126.0, 36.0), Sense::click());
-                            if !ui.is_rect_visible(rect) {
-                                continue;
-                            }
-                            let selected = self.store.state.glass_color as usize == index;
-                            let color = theme::hex(*value);
-                            let painter = ui.painter();
-                            painter.rect_filled(rect, CornerRadius::same(10), mix(pal.surface2, color, 0.20));
-                            painter.rect(
-                                rect,
-                                CornerRadius::same(10),
-                                Color32::TRANSPARENT,
-                                Stroke::new(
-                                    if selected { 2.0 } else { 1.0 },
-                                    if selected { color } else { alpha(pal.border_strong, 0.75) },
-                                ),
-                                StrokeKind::Inside,
-                            );
-                            painter.circle_filled(pos2(rect.left() + 16.0, rect.center().y), 6.0, color);
-                            painter.text(
-                                pos2(rect.left() + 29.0, rect.center().y),
-                                Align2::LEFT_CENTER,
-                                *name,
-                                f_sb(12.0),
-                                pal.text,
-                            );
-                            if response.hovered() {
-                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            if response.clicked() && !selected {
-                                self.store.state.glass_color = index as u8;
-                                self.store.save();
-                            }
-                        }
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(126.0, 36.0), Sense::click());
-                        if ui.is_rect_visible(rect) {
-                            let selected = self.store.state.glass_color >= 10;
-                            let color = theme::palette(&self.store.state.theme).accent;
-                            let painter = ui.painter();
-                            painter.rect_filled(rect, CornerRadius::same(10), pal.surface2);
-                            painter.rect(
-                                rect,
-                                CornerRadius::same(10),
-                                Color32::TRANSPARENT,
-                                Stroke::new(
-                                    if selected { 2.0 } else { 1.0 },
-                                    if selected { color } else { alpha(pal.border_strong, 0.75) },
-                                ),
-                                StrokeKind::Inside,
-                            );
-                            painter.circle_filled(
-                                pos2(rect.left() + 16.0, rect.center().y),
-                                6.0,
-                                color,
-                            );
-                            painter.text(
-                                pos2(rect.left() + 29.0, rect.center().y),
-                                Align2::LEFT_CENTER,
-                                "Стандарт",
-                                f_sb(12.0),
-                                pal.text,
-                            );
-                            if response.hovered() {
-                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                            }
-                            if response.clicked() && !selected {
-                                self.store.state.glass_color = 10;
-                                self.store.save();
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Матовость")
-                                .font(f_sb(12.0))
-                                .color(pal.text),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{}%", self.store.state.glass_matte))
-                                    .font(f_sb(12.0))
-                                    .color(pal.accent),
-                            );
-                        });
-                    });
-                    let old_matte = self.store.state.glass_matte;
-                    let matte_frac = old_matte as f32 / 100.0;
-                    let slider_rect = ui.allocate_space(vec2(ui.available_width(), 22.0)).1;
-                    let (response, new_frac) = draw_slider(
-                        ui,
-                        &pal,
-                        Id::new("glass-matte-slider"),
-                        slider_rect,
-                        matte_frac,
-                        true,
-                    );
-                    if response.dragged() || response.drag_stopped() || response.clicked() {
-                        self.store.state.glass_matte = (new_frac * 100.0).round() as u8;
-                    }
-                    if old_matte != self.store.state.glass_matte {
-                        self.store.save();
-                    }
-                    ui.label(
-                        RichText::new("0% — прозрачнее; 100% — плотнее и меньше показывает цвета за окном.")
-                            .font(f_rg(11.5))
-                            .color(pal.text2),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Сила размытия")
-                                .font(f_sb(12.0))
-                                .color(pal.text),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{}%", self.store.state.glass_blur))
-                                    .font(f_sb(12.0))
-                                    .color(pal.accent),
-                            );
-                        });
-                    });
-                    let old_blur = self.store.state.glass_blur;
-                    let blur_frac = old_blur as f32 / 100.0;
-                    let slider_rect = ui.allocate_space(vec2(ui.available_width(), 22.0)).1;
-                    let (response, new_frac) = draw_slider(
-                        ui,
-                        &pal,
-                        Id::new("glass-blur-slider"),
-                        slider_rect,
-                        blur_frac,
-                        true,
-                    );
-                    if response.dragged() || response.drag_stopped() || response.clicked() {
-                        self.store.state.glass_blur = (new_frac * 100.0).round() as u8;
-                    }
-                    if old_blur != self.store.state.glass_blur {
-                        self.store.save();
-                    }
-                    ui.label(
-                        RichText::new("Настройка меняет заметность Acrylic-эффекта. Радиус размытия задаёт Windows и отдельно не регулируется.")
-                            .font(f_rg(11.5))
-                            .color(pal.text2),
-                    );
-                }
-            });
-        ui.add_space(14.0);
-
-        // Discord Rich Presence
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, pal.border))
-            .shadow(glass_shadow(&pal))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
-                ui.label(RichText::new("Discord Rich Presence").font(f_sb(16.0)).color(pal.text));
-                ui.add(
-                    Label::new(
-                        RichText::new("Показывать текущий трек, исполнителя и прогресс в статусе Discord. По умолчанию используется приложение Tishora Media; можно указать Application ID своего приложения из Discord Developer Portal.")
-                            .font(f_rg(12.5))
-                            .color(pal.text2),
-                    )
-                    .wrap(),
-                );
-                let enabled_changed = ui.checkbox(
-                    &mut self.store.state.discord_rpc,
-                    RichText::new("Включить Discord Rich Presence").font(f_rg(12.5)).color(pal.text),
-                );
-                if enabled_changed.changed() {
-                    self.store.save();
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Application ID").font(f_sb(12.5)).color(pal.text));
-                    let id_resp = input_field(
-                        ui,
-                        &pal,
-                        &mut self.store.state.discord_client_id,
-                        "По умолчанию: 1585588773876539434",
-                        270.0,
-                        false,
-                    );
-                    if id_resp.changed() {
-                        self.store.save();
-                    }
+                if let Some(info) = self.update.info.clone() {
                     if inline_btn(
                         ui,
                         &pal,
-                        Id::new("set-discord-portal"),
-                        "Developer Portal",
-                        Some(IC_EXTERNAL),
-                        BK::Ghost,
+                        Id::new("set-upd-open"),
+                        &format!("Обновить до {}", info.version),
+                        Some(IC_DOWNLOAD),
+                        BK::Glass,
                         true,
                     ) {
-                        let _ = webbrowser::open("https://discord.com/developers/applications");
+                        self.update_dialog = true;
                     }
-                });
-                let status = self.discord.status();
-                let status_color = if status.is_connected() {
-                    pal.accent
-                } else if status.is_problem() {
-                    Color32::from_rgb(0xe6, 0x9a, 0x4c)
-                } else {
-                    pal.text2
-                };
-                ui.label(
-                    RichText::new(format!("Статус: {}", status.text_ru()))
-                        .font(f_sb(12.0))
-                        .color(status_color),
-                );
-                if self.store.state.discord_rpc {
-                    ui.ctx().request_repaint_after(Duration::from_millis(700));
                 }
             });
+        });
         ui.add_space(14.0);
 
-        // Обновления
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, pal.border))
-            .shadow(glass_shadow(&pal))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                ui.label(RichText::new("Обновления").font(f_sb(16.0)).color(pal.text));
-                ui.add(
-                    Label::new(
-                        RichText::new(format!("Установлена версия {} (Rust, без WebView-движка).", APP_VERSION))
-                            .font(f_rg(12.5))
-                            .color(pal.text2),
-                    )
-                    .wrap(),
-                );
-                let status = if self.update.checking {
-                    "Проверяем обновления…".to_string()
-                } else if let Some(info) = &self.update.info {
-                    format!("Доступна версия {}.", info.version)
-                } else if let Some(err) = self.update.error.clone() {
-                    err
-                } else if self.update.last_checked.is_some() {
-                    format!("У вас последняя версия — {}.", APP_VERSION)
-                } else {
-                    "Проверка обновлений ещё не выполнялась.".to_string()
-                };
-                ui.label(RichText::new(status).font(f_rg(13.5)).color(pal.text));
-                ui.add_space(4.0);
+        // Доступное обновление — заметная стеклянная плашка
+        if let Some(info) = self.update.info.clone() {
+            let mut open_dialog = false;
+            glass_card(ui, &pal, 16, 0.10, 16, |ui| {
                 ui.horizontal(|ui| {
-                    let busy = self.update.checking;
-                    if inline_btn(
-                        ui,
-                        &pal,
-                        Id::new("set-check-upd"),
-                        if busy { "Проверка…" } else { "Проверить обновления" },
-                        Some(IC_SYNC),
-                        BK::Primary,
-                        !busy,
-                    ) {
-                        self.check_update_async(true);
-                    }
-                    if let Some(info) = self.update.info.clone() {
-                        if inline_btn(
-                            ui,
-                            &pal,
-                            Id::new("set-upd-open"),
-                            &format!("Обновить до {}", info.version),
-                            Some(IC_DOWNLOAD),
-                            BK::Glass,
-                            true,
-                        ) {
-                            self.update_dialog = true;
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(format!("Доступна версия {}", info.version)).font(f_sb(15.0)).color(pal.text));
+                        ui.add(
+                            Label::new(
+                                RichText::new("Нажмите «Обновить» — Tishora скачает, проверит и установит новую версию сама.")
+                                    .font(f_rg(12.5))
+                                    .color(pal.text2),
+                            )
+                            .wrap(),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = format!("Обновить до {}", info.version);
+                        let bw = 15.0 + 7.0 + text_w(ui, &label, f_sb(13.0)) + 38.0;
+                        let (r, _) = ui.allocate_exact_size(vec2(bw, 38.0), Sense::hover());
+                        if paint_btn(ui, &pal, Id::new("ver-update"), r, &label, Some(IC_DOWNLOAD), BK::Primary, true, 13.0, 10).clicked() {
+                            open_dialog = true;
                         }
-                    }
+                    });
                 });
             });
-        ui.add_space(14.0);
+            if open_dialog {
+                self.update_dialog = true;
+            }
+            ui.add_space(14.0);
+        }
 
-        // Данные
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, pal.border))
-            .shadow(glass_shadow(&pal))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                ui.label(RichText::new("Данные").font(f_sb(16.0)).color(pal.text));
-                ui.add(
-                    Label::new(
-                        RichText::new("Настройки, входы и библиотека хранятся локально в tishora.json. При первом запуске данные переносятся из прошлой версии автоматически, а локальные аудиофайлы снова добавляются на странице «Локальные файлы» — они никуда не загружаются.")
-                            .font(f_rg(12.5))
-                            .color(pal.text2),
-                    )
-                    .wrap(),
-                );
-                ui.add(Label::new(RichText::new(data_dir_display()).monospace().size(12.0).color(pal.accent2)).selectable(true));
-                ui.add_space(4.0);
-                if inline_btn(ui, &pal, Id::new("set-open-data"), "Открыть папку с данными", Some(IC_FOLDER), BK::Glass, true) {
-                    let _ = std::process::Command::new("explorer").arg(data_dir_display()).spawn();
+        // История версий
+        section_head(ui, &pal, "История версий", Some("Коротко о том, что изменилось в Tishora"), None);
+        for rel in CHANGELOG {
+            let current = rel.version == APP_VERSION;
+            glass_card(ui, &pal, 16, if current { 0.05 } else { 0.0 }, 18, |ui| {
+                let w = ui.available_width();
+                ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(rel.version).font(f_bold(18.0)).color(pal.text));
+                    if current {
+                        inline_pill(ui, &pal, "Сейчас", true, Some(IC_CHECK));
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(rel.date).font(f_rg(12.5)).color(text3(&pal)));
+                    });
+                });
+                ui.label(RichText::new(rel.title).font(f_sb(15.5)).color(mix(pal.accent, pal.text, 0.45)));
+                let sum_h = measure_h(ui, rel.summary, f_rg(13.0), w);
+                let (sr, _) = ui.allocate_exact_size(vec2(w, sum_h), Sense::hover());
+                paragraph(ui, sr.min, w, rel.summary, f_rg(13.0), pal.text2);
+                ui.add_space(3.0);
+                for ch in rel.changes {
+                    let ch_h = measure_h(ui, ch, f_rg(13.0), (w - 20.0).max(120.0));
+                    let (cr, _) = ui.allocate_exact_size(vec2(w, ch_h), Sense::hover());
+                    ui.painter().circle_filled(pos2(cr.left() + 5.0, cr.top() + 9.0), 2.5, pal.accent);
+                    paragraph(ui, pos2(cr.left() + 18.0, cr.top()), w - 18.0, ch, f_rg(13.0), pal.text2);
+                    ui.add_space(2.0);
                 }
             });
+            ui.add_space(14.0);
+        }
+    }
+
+    fn settings_about(&mut self, ui: &mut Ui) {
+        let pal = self.pal;
+        // Данные
+        glass_card(ui, &pal, 16, 0.0, 18, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            ui.label(RichText::new("Данные").font(f_sb(16.0)).color(pal.text));
+            ui.add(
+                Label::new(
+                    RichText::new("Настройки, входы и библиотека хранятся локально в tishora.json. При первом запуске данные переносятся из прошлой версии автоматически, а локальные аудиофайлы снова добавляются в разделе «Библиотека → Локальные файлы» — они никуда не загружаются.")
+                        .font(f_rg(12.5))
+                        .color(pal.text2),
+                )
+                .wrap(),
+            );
+            ui.add(Label::new(RichText::new(data_dir_display()).monospace().size(12.0).color(pal.accent2)).selectable(true));
+            ui.add_space(4.0);
+            if inline_btn(ui, &pal, Id::new("set-open-data"), "Открыть папку с данными", Some(IC_FOLDER), BK::Glass, true) {
+                let _ = std::process::Command::new("explorer").arg(data_dir_display()).spawn();
+            }
+        });
         ui.add_space(14.0);
 
         // О приложении
-        Frame::new()
-            .fill(pal.surface)
-            .corner_radius(CornerRadius::same(16))
-            .inner_margin(Margin::same(18))
-            .stroke(Stroke::new(1.0, pal.border))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                ui.label(RichText::new("О приложении").font(f_sb(16.0)).color(pal.text));
-                ui.add(
-                    Label::new(
-                        RichText::new(format!(
-                            "Tishora {} — нативный музыкальный плеер для Windows (Rust, egui) и Android (Kotlin, Jetpack Compose). Яндекс Музыка, VK Музыка, Spotify и локальные файлы. Лицензия MIT.",
-                            APP_VERSION
-                        ))
-                        .font(f_rg(12.5))
-                        .color(pal.text2),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if inline_btn(ui, &pal, Id::new("set-github"), "GitHub", Some(IC_EXTERNAL), BK::Ghost, true) {
-                        let _ = webbrowser::open("https://github.com/qpepmep/Tishora");
-                    }
-                    if inline_btn(ui, &pal, Id::new("set-releases"), "Выпуски", Some(IC_DOWNLOAD), BK::Ghost, true) {
-                        let _ = webbrowser::open(UPDATE_RELEASES_URL);
-                    }
-                    if inline_btn(ui, &pal, Id::new("set-site"), "Сайт", Some(IC_EXTERNAL), BK::Ghost, true) {
-                        let _ = webbrowser::open(SITE_URL);
-                    }
+        glass_card(ui, &pal, 16, 0.0, 18, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            ui.horizontal(|ui| {
+                draw_logo(ui.painter(), &self.logo_mark, Rect::from_min_size(ui.cursor().min, vec2(34.0, 34.0)), pal.text);
+                ui.add_space(42.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Tishora").font(f_bold(18.0)).color(pal.text));
+                    ui.label(RichText::new(format!("Версия {} · Лицензия MIT", APP_VERSION)).font(f_rg(11.5)).color(text3(&pal)));
                 });
             });
+            ui.add(
+                Label::new(
+                    RichText::new(format!(
+                        "Tishora {} — нативный музыкальный плеер для Windows (Rust, egui) и Android (Kotlin, Jetpack Compose). Яндекс Музыка, VK Музыка, Spotify и локальные файлы.",
+                        APP_VERSION
+                    ))
+                    .font(f_rg(12.5))
+                    .color(pal.text2),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if inline_btn(ui, &pal, Id::new("set-github"), "GitHub", Some(IC_EXTERNAL), BK::Ghost, true) {
+                    let _ = webbrowser::open("https://github.com/qpepmep/Tishora");
+                }
+                if inline_btn(ui, &pal, Id::new("set-releases"), "Выпуски", Some(IC_DOWNLOAD), BK::Ghost, true) {
+                    let _ = webbrowser::open(UPDATE_RELEASES_URL);
+                }
+                if inline_btn(ui, &pal, Id::new("set-site"), "Сайт", Some(IC_EXTERNAL), BK::Ghost, true) {
+                    let _ = webbrowser::open(SITE_URL);
+                }
+            });
+        });
     }
 }
 
@@ -6888,9 +7648,9 @@ impl TishoraApp {
                         let rp = ui.painter().clone();
                         let current = self.current_id.as_deref() == Some(t.id.as_str());
                         if current {
-                            rp.rect_filled(r, CornerRadius::same(7), alpha(pal.accent, 0.08));
+                            rp.rect_filled(r, CornerRadius::same(7), alpha(pal.accent, 0.045));
                         } else if resp.hovered() {
-                            rp.rect_filled(r, CornerRadius::same(7), pal.surface2);
+                            rp.rect_filled(r, CornerRadius::same(7), alpha(pal.text, 0.02));
                         }
                         rp.text(
                             pos2(r.left() + 10.0, r.center().y),
@@ -6943,7 +7703,7 @@ impl TishoraApp {
         }
         if go_settings {
             self.close_now_playing(&ctx);
-            self.go(View::Settings);
+            self.open_settings(SettingsTab::Appearance);
         } else if close {
             self.close_now_playing(&ctx);
         }
@@ -6975,8 +7735,11 @@ impl eframe::App for TishoraApp {
         self.drain_messages(ctx);
         self.poll_audio();
         self.sync_discord();
+        self.sync_bg_image(ctx);
         self.apply_style(ctx);
-        if self.store.state.liquid_glass {
+        if let Some(tex) = self.bg_tex.clone() {
+            self.paint_bg(ctx, &tex);
+        } else if self.store.state.liquid_glass {
             glass_backdrop(ctx, &self.pal);
         }
 
@@ -7049,15 +7812,16 @@ impl eframe::App for TishoraApp {
             && !self.store.has_connected()
             && self.store.local.is_empty();
 
+        let center_fill = self.chrome(self.pal.bg, if self.store.state.dark_mode { 0.72 } else { 0.76 });
         if self.now_playing {
             egui::CentralPanel::default()
-                .frame(Frame::new().fill(self.pal.bg))
+                .frame(Frame::new().fill(center_fill))
                 .show(ctx, |ui| {
                     self.now_playing_ui(ui);
                 });
         } else if gate {
             egui::CentralPanel::default()
-                .frame(Frame::new().fill(self.pal.bg))
+                .frame(Frame::new().fill(center_fill))
                 .show(ctx, |ui| {
                     ScrollArea::vertical()
                         .id_salt("gate-scroll")
@@ -7073,9 +7837,8 @@ impl eframe::App for TishoraApp {
                 self.player_bar(ctx);
             }
             self.sidebar(ctx);
-            let pal = self.pal;
             egui::CentralPanel::default()
-                .frame(Frame::new().fill(pal.bg))
+                .frame(Frame::new().fill(center_fill))
                 .show(ctx, |ui| {
                     let full = ui.max_rect();
                     let bar = Rect::from_min_size(full.min, vec2(full.width(), TOPBAR_H));
@@ -7095,11 +7858,19 @@ impl eframe::App for TishoraApp {
                         .id_salt(salt)
                         .auto_shrink([false, false])
                         .show(&mut cui, |ui| {
+                            // Плавное появление нового экрана: лёгкий сдвиг вверх и fade-in.
+                            let enter_k = ease_out_cubic(
+                                (self.view_enter.elapsed().as_secs_f32() / 0.30).clamp(0.0, 1.0),
+                            );
                             Frame::new()
                                 .inner_margin(Margin::symmetric(28, 0))
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                                     ui.set_width(ui.available_width());
+                                    if enter_k < 1.0 {
+                                        ui.set_opacity(0.06 + 0.94 * enter_k);
+                                        ui.add_space((1.0 - enter_k) * 16.0);
+                                    }
                                     if let Some(pl) = self.open_playlist.clone() {
                                         self.view_playlist(ui, &pl);
                                     } else {
@@ -7111,8 +7882,6 @@ impl eframe::App for TishoraApp {
                                             View::Liked => self.view_liked(ui),
                                             View::Recent => self.view_recent(ui),
                                             View::Local => self.view_local(ui),
-                                            View::Services => self.view_services(ui),
-                                            View::Versions => self.view_versions(ui),
                                             View::Settings => self.view_settings(ui),
                                         }
                                     }
@@ -7122,9 +7891,7 @@ impl eframe::App for TishoraApp {
                 });
         }
 
-        if self.store.state.liquid_glass {
-            glass_backdrop_overlay(ctx, &self.pal);
-        }
+        self.wave_settings_window(ctx);
         self.update_dialog_ui(ctx);
         self.toast_ui(ctx);
 
@@ -7142,8 +7909,17 @@ impl eframe::App for TishoraApp {
         let anim = |p: Option<Instant>| p.map(|t| t.elapsed() < Duration::from_millis(480)).unwrap_or(false);
         let pulsing = anim(self.pulse_prev) || anim(self.pulse_next) || anim(self.pulse_play);
         let home_anim = !self.now_playing && !gate && self.open_playlist.is_none() && self.view == View::Home;
+        // На «Моей волне» мягко перетекают фоновое свечение и линии волны.
+        let wave_anim = !self.now_playing && !gate && self.open_playlist.is_none() && self.view == View::Wave;
         let entering = self.home_enter.elapsed() < Duration::from_millis(1500);
-        let fast = home_anim || entering || pulsing || self.theme_start.is_some() || (self.now_playing && playing);
+        let view_anim = self.view_enter.elapsed() < Duration::from_millis(420);
+        let fast = home_anim
+            || wave_anim
+            || entering
+            || view_anim
+            || pulsing
+            || self.theme_start.is_some()
+            || (self.now_playing && playing);
         if busy || fast {
             let ms = if fast { 33 } else if playing { 55 } else { 120 };
             ctx.request_repaint_after(Duration::from_millis(ms));

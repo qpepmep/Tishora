@@ -2,8 +2,8 @@
 //!
 //! Соединение и обновления идут в отдельном потоке: если Discord не запущен,
 //! закрылся или отклонил Application ID, плеер продолжает работать без задержек.
-//! Настройка Client ID хранится в `AppState`; сам Client ID — это Application ID
-//! приложения из Discord Developer Portal.
+//! Всегда используется встроенный Application ID приложения Tishora Media —
+//! в интерфейсе есть только переключатель «Discord RPC».
 
 use crate::player::State as PlayState;
 use crate::store::{now_ms, Track};

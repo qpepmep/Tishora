@@ -139,37 +139,32 @@ pub fn liquid_glass(mut base: Palette, color_index: u8, matte: u8, blur: u8) -> 
     let orig_accent2 = base.accent2;
     let matte = matte.min(100) as f32 / 100.0;
     let blur = blur.min(100) as f32 / 100.0;
-    // DWM applies a fixed-radius Acrylic blur. These alpha values control how
-    // much of that blurred backdrop reaches each surface (and its perceived strength).
+    // Спокойное «тихое» стекло: поверхности почти непрозрачные, поэтому текст
+    // всегда остаётся чётким, а системное размытие фона лишь мягко угадывается.
     let opacity = |clear: u8, matte_gain: u8, blur_gain: u8| {
-        (clear as f32
-            + matte_gain as f32 * matte
-            + blur_gain as f32 * blur
-            + if dark_glass { 46.0 } else { 0.0 })
+        (clear as f32 + matte_gain as f32 * matte + blur_gain as f32 * blur)
             .round()
-            .clamp(0.0, 210.0) as u8
+            .clamp(0.0, 250.0) as u8
     };
 
-    base.bg = translucent(mix(base.bg, tint, 0.02), opacity(4, 48, 226));
-    base.bg2 = translucent(mix(base.bg2, tint, 0.025), opacity(8, 50, 226));
-    base.surface = translucent(mix(base.surface, tint, 0.03), opacity(12, 54, 232));
-    base.surface2 = translucent(mix(base.surface2, tint, 0.04), opacity(18, 56, 232));
-    base.surface3 = translucent(mix(base.surface3, tint, 0.05), opacity(24, 58, 232));
-    base.border = Color32::from_rgba_unmultiplied(235, 246, 255, opacity(20, 34, 60));
-    base.border_strong = Color32::from_rgba_unmultiplied(245, 250, 255, opacity(44, 34, 60));
-    base.track = translucent(mix(base.track, tint, 0.16), 228);
+    base.bg = translucent(mix(base.bg, tint, 0.02), opacity(232, 8, 6));
+    base.bg2 = translucent(mix(base.bg2, tint, 0.022), opacity(236, 8, 6));
+    base.surface = translucent(mix(base.surface, tint, 0.025), opacity(240, 6, 4));
+    base.surface2 = translucent(mix(base.surface2, tint, 0.03), opacity(244, 6, 4));
+    base.surface3 = translucent(mix(base.surface3, tint, 0.035), opacity(248, 4, 2));
+    base.track = translucent(mix(base.track, tint, 0.10), 225);
     // В тёмной теме пастельный акцент хорошо читается на тёмном фоне.
     // В светлой теме его приходится затемнять, иначе акцентный текст и кнопки
     // (заголовок, выбранные чипы, иконки) теряются на светлых панелях.
     if dark_glass {
         base.accent = tint;
         base.accent2 = mix(tint, Color32::WHITE, 0.25);
-        // В тёмном стекле полупрозрачный светлый штрих egui высветляет почти до
-        // белой обводки. Поэтому границы здесь — приглушённые тёмно-синие линии:
-        // они лишь слегка отделяют карточки и чипы, как на эталоне.
-        base.border = Color32::from_rgba_unmultiplied(44, 54, 74, 46);
-        base.border_strong = Color32::from_rgba_unmultiplied(82, 98, 126, 70);
+        // Тонкие нейтральные волосяные линии вместо светящихся кромок.
+        base.border = Color32::from_rgba_unmultiplied(255, 255, 255, 20);
+        base.border_strong = Color32::from_rgba_unmultiplied(255, 255, 255, 40);
     } else {
+        base.border = Color32::from_rgba_unmultiplied(24, 26, 34, 24);
+        base.border_strong = Color32::from_rgba_unmultiplied(24, 26, 34, 46);
         base.accent = readable_accent(tint, base.text);
         base.accent2 = readable_accent(mix(tint, orig_accent2, 0.35), base.text);
     }

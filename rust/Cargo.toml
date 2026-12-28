@@ -17,7 +17,9 @@ panic = "abort"
 strip = true
 
 [dependencies]
-eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+# x11 и wayland нужны для оконного бэкенда eframe на Linux; на Windows эти
+# возможности winit не компилируются и на сборку exe не влияют.
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -27,13 +29,20 @@ md-5 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
-snap = "1"
 urlencoding = "2"
 webbrowser = "1"
 tiny_http = "0.12"
 rfd = "0.15"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Graphics_Dwm", "Win32_System_Pipes"] }
 raw-window-handle = "0.6"
+# Snappy нужен только миграции из WebView2 (Local Storage в LevelDB).
+snap = "1"
 
-[build-dependencies]
+[target.'cfg(unix)'.dependencies]
+# Местное время для приветствия на главной (localtime_r).
+libc = "0.2"
+
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

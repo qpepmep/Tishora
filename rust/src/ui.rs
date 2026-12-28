@@ -284,12 +284,97 @@ pub fn viewport_builder() -> egui::ViewportBuilder {
         .with_min_inner_size([980.0, 640.0])
         .with_decorations(false)
         .with_transparent(true);
+    // Wayland берёт app_id из окна, X11 — WM_CLASS; по нему окно связывается
+    // с ярлыком tishora.desktop (StartupWMClass=tishora).
+    #[cfg(target_os = "linux")]
+    {
+        vb = vb.with_app_id("tishora");
+    }
     if let Ok(img) = image::load_from_memory(LOGO_APP) {
         let img = img.to_rgba8();
         let (w, h) = img.dimensions();
         vb = vb.with_icon(egui::IconData { rgba: img.into_raw(), width: w, height: h });
     }
     vb
+}
+
+/// Края и углы окна на Linux: системной рамки нет, поэтому изменение размера
+/// делают невидимые полосы поверх краёв окна — они отправляют
+/// `ViewportCommand::BeginResize` (поддерживается в X11 и Wayland).
+#[cfg(target_os = "linux")]
+fn linux_resize_handles(ctx: &egui::Context) {
+    use egui::ResizeDirection;
+    // У развёрнутого на весь экран окна менять размер не нужно: полосы только
+    // мешали бы нажатиям у краёв.
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let s = ctx.screen_rect();
+    if s.width() < 240.0 || s.height() < 240.0 {
+        return;
+    }
+    let e = 5.0_f32; // толщина полосы у края окна
+    let c = 12.0_f32; // сторона угла
+    let (left, right, top, bottom) = (s.left(), s.right(), s.top(), s.bottom());
+    // Сверху полоса не заходит на три кнопки окна (правый верхний угол), а
+    // справа начинается ниже шапки — кнопки закрытия и разворота остаются
+    // полностью кликабельными.
+    let buttons_left = right - 138.0;
+    let below_titlebar = top + 36.0;
+    let items: [(Rect, ResizeDirection, CursorIcon); 7] = [
+        (
+            Rect::from_min_max(pos2(left + c, top), pos2(buttons_left, top + e)),
+            ResizeDirection::North,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            Rect::from_min_max(pos2(left, top), pos2(left + c, top + c)),
+            ResizeDirection::NorthWest,
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            Rect::from_min_max(pos2(left, top + c), pos2(left + e, bottom - c)),
+            ResizeDirection::West,
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            Rect::from_min_max(pos2(left, bottom - c), pos2(left + c, bottom)),
+            ResizeDirection::SouthWest,
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            Rect::from_min_max(pos2(left + c, bottom - e), pos2(right - c, bottom)),
+            ResizeDirection::South,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            Rect::from_min_max(pos2(right - c, bottom - c), pos2(right, bottom)),
+            ResizeDirection::SouthEast,
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            Rect::from_min_max(pos2(right - e, below_titlebar), pos2(right, bottom - c)),
+            ResizeDirection::East,
+            CursorIcon::ResizeHorizontal,
+        ),
+    ];
+    for (i, (rect, dir, cursor)) in items.into_iter().enumerate() {
+        egui::Area::new(Id::new(("linux-resize", i)))
+            .order(Order::Foreground)
+            .fixed_pos(rect.min)
+            .movable(false)
+            .constrain(false)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (_, resp) = ui.allocate_exact_size(rect.size(), Sense::drag());
+                if resp.hovered() || resp.dragged() {
+                    ui.ctx().set_cursor_icon(cursor);
+                }
+                if resp.drag_started() {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
+                }
+            });
+    }
 }
 
 fn palette_for_state(state: &AppState) -> Palette {
@@ -616,6 +701,7 @@ fn tex_from_png_gray(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<Te
 }
 
 /// Настраивает системный материал и скругляет углы окна средствами Windows 11 (DWM).
+#[cfg(windows)]
 fn enable_rounded_window(cc: &eframe::CreationContext<'_>) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = cc.window_handle() {
@@ -651,6 +737,11 @@ fn enable_rounded_window(cc: &eframe::CreationContext<'_>) {
         }
     }
 }
+
+/// На Linux окно рисует собственную шапку и тянется за края
+/// (`linux_resize_handles`), системный DWM не нужен.
+#[cfg(not(windows))]
+fn enable_rounded_window(_cc: &eframe::CreationContext<'_>) {}
 
 fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -1890,6 +1981,11 @@ impl TishoraApp {
     }
 
     fn check_update_async(&mut self, manual: bool) {
+        // В Linux-сборке встроенного автообновления нет (обновления ставит pacman).
+        if !cfg!(windows) {
+            let _ = manual;
+            return;
+        }
         if self.update.checking {
             return;
         }
@@ -2973,39 +3069,83 @@ const TOPBAR_H: f32 = 58.0;
 const PLAYER_H: f32 = 84.0;
 
 // Глифы Segoe Fluent Icons / Segoe MDL2 Assets (есть в Windows 10 и 11).
-const IC_HOME: &str = "\u{E80F}";
-const IC_SEARCH: &str = "\u{E721}";
-const IC_LIBRARY: &str = "\u{E8F1}";
-const IC_HEART: &str = "\u{EB51}";
-const IC_HEART_O: &str = "\u{EB52}";
-const IC_FOLDER: &str = "\u{E8B7}";
-const IC_PLUS: &str = "\u{E710}";
-const IC_SPARKLES: &str = "\u{E734}";
-const IC_PALETTE: &str = "\u{E790}";
-const IC_CHEV_R: &str = "\u{E76C}";
-const IC_CHEV_L: &str = "\u{E76B}";
-const IC_CHEV_D: &str = "\u{E70D}";
-const IC_PLUG: &str = "\u{E83E}";
-const IC_CHECK: &str = "\u{E73E}";
-const IC_PLAY: &str = "\u{E768}";
-const IC_PAUSE: &str = "\u{E769}";
-const IC_PREV: &str = "\u{E892}";
-const IC_NEXT: &str = "\u{E893}";
-const IC_SHUFFLE: &str = "\u{E8B1}";
-const IC_REPEAT: &str = "\u{E8EE}";
-const IC_VOLUME: &str = "\u{E767}";
-const IC_MUTE: &str = "\u{E74F}";
-const IC_QUEUE: &str = "\u{E8FD}";
-const IC_SETTINGS: &str = "\u{E713}";
-const IC_FULLSCREEN: &str = "\u{E740}";
-const IC_DOWNLOAD: &str = "\u{E896}";
-const IC_CLOSE: &str = "\u{E711}";
-const IC_EXTERNAL: &str = "\u{E8A7}";
-const IC_TRASH: &str = "\u{E74D}";
-const IC_INFO: &str = "\u{E946}";
-const IC_SYNC: &str = "\u{E895}";
-const IC_NOTE: &str = "\u{E8D6}";
-const IC_ALBUM: &str = "\u{E958}";
+#[cfg(windows)]
+mod glyphs {
+    pub const IC_HOME: &str = "\u{E80F}";
+    pub const IC_SEARCH: &str = "\u{E721}";
+    pub const IC_LIBRARY: &str = "\u{E8F1}";
+    pub const IC_HEART: &str = "\u{EB51}";
+    pub const IC_HEART_O: &str = "\u{EB52}";
+    pub const IC_FOLDER: &str = "\u{E8B7}";
+    pub const IC_PLUS: &str = "\u{E710}";
+    pub const IC_SPARKLES: &str = "\u{E734}";
+    pub const IC_PALETTE: &str = "\u{E790}";
+    pub const IC_CHEV_R: &str = "\u{E76C}";
+    pub const IC_CHEV_L: &str = "\u{E76B}";
+    pub const IC_CHEV_D: &str = "\u{E70D}";
+    pub const IC_PLUG: &str = "\u{E83E}";
+    pub const IC_CHECK: &str = "\u{E73E}";
+    pub const IC_PLAY: &str = "\u{E768}";
+    pub const IC_PAUSE: &str = "\u{E769}";
+    pub const IC_PREV: &str = "\u{E892}";
+    pub const IC_NEXT: &str = "\u{E893}";
+    pub const IC_SHUFFLE: &str = "\u{E8B1}";
+    pub const IC_REPEAT: &str = "\u{E8EE}";
+    pub const IC_VOLUME: &str = "\u{E767}";
+    pub const IC_MUTE: &str = "\u{E74F}";
+    pub const IC_QUEUE: &str = "\u{E8FD}";
+    pub const IC_SETTINGS: &str = "\u{E713}";
+    pub const IC_FULLSCREEN: &str = "\u{E740}";
+    pub const IC_DOWNLOAD: &str = "\u{E896}";
+    pub const IC_CLOSE: &str = "\u{E711}";
+    pub const IC_EXTERNAL: &str = "\u{E8A7}";
+    pub const IC_TRASH: &str = "\u{E74D}";
+    pub const IC_INFO: &str = "\u{E946}";
+    pub const IC_SYNC: &str = "\u{E895}";
+    pub const IC_NOTE: &str = "\u{E8D6}";
+    pub const IC_ALBUM: &str = "\u{E958}";
+}
+
+// На Linux Segoe-шрифтов нет, поэтому иконки рисует встроенный открытый шрифт
+// Material Icons (Apache 2.0). Тем же константам соответствуют его кодовые точки.
+#[cfg(not(windows))]
+mod glyphs {
+    pub const IC_HOME: &str = "\u{E88A}"; // home
+    pub const IC_SEARCH: &str = "\u{E8B6}"; // search
+    pub const IC_LIBRARY: &str = "\u{E030}"; // library_music
+    pub const IC_HEART: &str = "\u{E87D}"; // favorite
+    pub const IC_HEART_O: &str = "\u{E87E}"; // favorite_border
+    pub const IC_FOLDER: &str = "\u{E2C7}"; // folder
+    pub const IC_PLUS: &str = "\u{E145}"; // add
+    pub const IC_SPARKLES: &str = "\u{E65F}"; // auto_awesome
+    pub const IC_PALETTE: &str = "\u{E40A}"; // palette
+    pub const IC_CHEV_R: &str = "\u{E5CC}"; // chevron_right
+    pub const IC_CHEV_L: &str = "\u{E5CB}"; // chevron_left
+    pub const IC_CHEV_D: &str = "\u{E5CF}"; // expand_more
+    pub const IC_PLUG: &str = "\u{E87B}"; // extension
+    pub const IC_CHECK: &str = "\u{E5CA}"; // check
+    pub const IC_PLAY: &str = "\u{E037}"; // play_arrow
+    pub const IC_PAUSE: &str = "\u{E034}"; // pause
+    pub const IC_PREV: &str = "\u{E045}"; // skip_previous
+    pub const IC_NEXT: &str = "\u{E044}"; // skip_next
+    pub const IC_SHUFFLE: &str = "\u{E043}"; // shuffle
+    pub const IC_REPEAT: &str = "\u{E040}"; // repeat
+    pub const IC_VOLUME: &str = "\u{E050}"; // volume_up
+    pub const IC_MUTE: &str = "\u{E04F}"; // volume_off
+    pub const IC_QUEUE: &str = "\u{E03D}"; // queue_music
+    pub const IC_SETTINGS: &str = "\u{E8B8}"; // settings
+    pub const IC_FULLSCREEN: &str = "\u{E5D0}"; // fullscreen
+    pub const IC_DOWNLOAD: &str = "\u{E2C4}"; // file_download
+    pub const IC_CLOSE: &str = "\u{E5CD}"; // close
+    pub const IC_EXTERNAL: &str = "\u{E89E}"; // open_in_new
+    pub const IC_TRASH: &str = "\u{E872}"; // delete
+    pub const IC_INFO: &str = "\u{E88E}"; // info
+    pub const IC_SYNC: &str = "\u{E627}"; // sync
+    pub const IC_NOTE: &str = "\u{E405}"; // music_note
+    pub const IC_ALBUM: &str = "\u{E019}"; // album
+}
+
+use glyphs::*;
 
 fn fam(name: &'static str) -> FontFamily {
     FontFamily::Name(name.into())
@@ -3027,41 +3167,161 @@ fn f_ic(size: f32) -> FontId {
     FontId::new(size, fam("ic"))
 }
 
+/// Шрифты интерфейса: обычный, полужирный, жирный и шрифт иконок.
+/// Для каждой роли — содержимое файла шрифта, если его удалось найти.
+type UiFonts = (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+
 fn load_ui_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    if let Ok(b) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), Arc::new(FontData::from_owned(b)));
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
-        fonts.families.entry(FontFamily::Monospace).or_default().push("segoe".into());
+    let (regular, semibold, bold, icons) = load_platform_fonts();
+    if let Some(b) = regular {
+        fonts.font_data.insert("ui-regular".into(), Arc::new(FontData::from_owned(b)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "ui-regular".into());
+        fonts.families.entry(FontFamily::Monospace).or_default().push("ui-regular".into());
     }
     let base = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    if let Ok(b) = std::fs::read("C:\\Windows\\Fonts\\seguisb.ttf") {
-        fonts.font_data.insert("segoe-sb".into(), Arc::new(FontData::from_owned(b)));
-        let mut list = vec!["segoe-sb".to_string()];
+    if let Some(b) = semibold {
+        fonts.font_data.insert("ui-semibold".into(), Arc::new(FontData::from_owned(b)));
+        let mut list = vec!["ui-semibold".to_string()];
         list.extend(base.iter().cloned());
         fonts.families.insert(fam("sb"), list);
     } else {
         fonts.families.insert(fam("sb"), base.clone());
     }
-    if let Ok(b) = std::fs::read("C:\\Windows\\Fonts\\segoeuib.ttf") {
-        fonts.font_data.insert("segoe-bold".into(), Arc::new(FontData::from_owned(b)));
-        let mut list = vec!["segoe-bold".to_string()];
+    if let Some(b) = bold {
+        fonts.font_data.insert("ui-bold".into(), Arc::new(FontData::from_owned(b)));
+        let mut list = vec!["ui-bold".to_string()];
         list.extend(base.iter().cloned());
         fonts.families.insert(fam("bold"), list);
     } else {
         let sb = fonts.families.get(&fam("sb")).cloned().unwrap_or_default();
         fonts.families.insert(fam("bold"), sb);
     }
-    let icons = std::fs::read("C:\\Windows\\Fonts\\SegoeIcons.ttf")
-        .ok()
-        .or_else(|| std::fs::read("C:\\Windows\\Fonts\\segmdl2.ttf").ok());
     if let Some(b) = icons {
-        fonts.font_data.insert("win-icons".into(), Arc::new(FontData::from_owned(b)));
-        fonts.families.insert(fam("ic"), vec!["win-icons".into()]);
+        fonts.font_data.insert("ui-icons".into(), Arc::new(FontData::from_owned(b)));
+        fonts.families.insert(fam("ic"), vec!["ui-icons".into()]);
     } else {
         fonts.families.insert(fam("ic"), base.clone());
     }
     ctx.set_fonts(fonts);
+}
+
+/// Windows: Segoe UI разных насыщенностей и Segoe Fluent Icons (Segoe MDL2 Assets в Windows 10).
+#[cfg(windows)]
+fn load_platform_fonts() -> UiFonts {
+    let regular = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf").ok();
+    let semibold = std::fs::read("C:\\Windows\\Fonts\\seguisb.ttf").ok();
+    let bold = std::fs::read("C:\\Windows\\Fonts\\segoeuib.ttf").ok();
+    let icons = std::fs::read("C:\\Windows\\Fonts\\SegoeIcons.ttf")
+        .ok()
+        .or_else(|| std::fs::read("C:\\Windows\\Fonts\\segmdl2.ttf").ok());
+    (regular, semibold, bold, icons)
+}
+
+/// Шрифт иконок Material Icons (Apache 2.0) встроен в Linux-сборку.
+#[cfg(not(windows))]
+const ICONS_FONT: &[u8] = include_bytes!("../assets/MaterialIcons-Regular.ttf");
+
+/// Linux: ищем системный шрифт с кириллицей (DejaVu Sans, Noto Sans, Liberation Sans
+/// и другие) в стандартных каталогах шрифтов; если ничего не нашлось, egui
+/// использует собственные встроенные шрифты. Иконки — встроенный Material Icons.
+#[cfg(not(windows))]
+fn load_platform_fonts() -> UiFonts {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    fn scan(dir: &Path, depth: u8, out: &mut HashMap<String, PathBuf>) {
+        if depth == 0 || out.len() > 8000 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                scan(&path, depth - 1, out);
+            } else if ft.is_file() {
+                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".ttf") || lower.ends_with(".otf") {
+                        out.entry(lower).or_insert(path);
+                    }
+                }
+            }
+        }
+    }
+
+    fn pick(files: &HashMap<String, PathBuf>, names: &[&str]) -> Option<Vec<u8>> {
+        for name in names {
+            if let Some(path) = files.get(*name) {
+                if let Ok(bytes) = std::fs::read(path) {
+                    if bytes.len() > 1024 {
+                        return Some(bytes);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    let mut files: HashMap<String, PathBuf> = HashMap::new();
+    let mut dirs = vec![
+        PathBuf::from("/usr/share/fonts"),
+        PathBuf::from("/usr/local/share/fonts"),
+        PathBuf::from("/usr/share/X11/fonts"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local/share/fonts"));
+        dirs.push(home.join(".fonts"));
+    }
+    for dir in &dirs {
+        scan(dir, 4, &mut files);
+    }
+
+    let regular = pick(
+        &files,
+        &[
+            "dejavusans.ttf",
+            "notosans-regular.ttf",
+            "liberationsans-regular.ttf",
+            "freesans.ttf",
+            "roboto-regular.ttf",
+            "cantarell-regular.otf",
+            "ubuntu-r.ttf",
+            "ptsans.ttf",
+            "pt-sans.ttf",
+        ],
+    );
+    let semibold = pick(
+        &files,
+        &[
+            "notosans-semibold.ttf",
+            "roboto-medium.ttf",
+            "cantarell-semibold.otf",
+            "dejavusans-bold.ttf",
+            "notosans-bold.ttf",
+            "liberationsans-bold.ttf",
+            "freesansbold.ttf",
+            "roboto-bold.ttf",
+            "cantarell-bold.otf",
+            "ubuntu-m.ttf",
+            "ubuntu-b.ttf",
+        ],
+    );
+    let bold = pick(
+        &files,
+        &[
+            "dejavusans-bold.ttf",
+            "notosans-bold.ttf",
+            "liberationsans-bold.ttf",
+            "freesansbold.ttf",
+            "roboto-bold.ttf",
+            "cantarell-bold.otf",
+            "ubuntu-b.ttf",
+        ],
+    );
+    (regular, semibold, bold, Some(ICONS_FONT.to_vec()))
 }
 
 fn text3(pal: &Palette) -> Color32 {
@@ -3227,6 +3487,7 @@ fn hex_amber(pal: &Palette) -> Color32 {
 }
 
 #[repr(C)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct WinSystemTime {
     year: u16,
     month: u16,
@@ -3238,15 +3499,37 @@ struct WinSystemTime {
     ms: u16,
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetLocalTime(st: *mut WinSystemTime);
 }
 
+#[cfg(windows)]
 fn local_time() -> WinSystemTime {
     let mut st = WinSystemTime { year: 2026, month: 12, dow: 3, day: 23, hour: 12, minute: 0, second: 0, ms: 0 };
     unsafe {
         GetLocalTime(&mut st);
+    }
+    st
+}
+
+/// Местное время через `localtime_r`: учитывает часовой пояс системы.
+#[cfg(unix)]
+fn local_time() -> WinSystemTime {
+    let mut st = WinSystemTime { year: 2026, month: 12, dow: 3, day: 23, hour: 12, minute: 0, second: 0, ms: 0 };
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if !libc::localtime_r(&now, &mut tm).is_null() {
+            st.year = (tm.tm_year + 1900).clamp(0, u16::MAX as i32) as u16;
+            st.month = (tm.tm_mon + 1).clamp(1, 12) as u16;
+            st.dow = tm.tm_wday.clamp(0, 6) as u16;
+            st.day = tm.tm_mday.clamp(1, 31) as u16;
+            st.hour = tm.tm_hour.clamp(0, 23) as u16;
+            st.minute = tm.tm_min.clamp(0, 59) as u16;
+            st.second = tm.tm_sec.clamp(0, 59) as u16;
+        }
     }
     st
 }
@@ -8582,54 +8865,82 @@ impl TishoraApp {
         glass_card(ui, &pal, 16, 0.0, 18, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             ui.label(RichText::new("Обновления").font(f_sb(16.0)).color(pal.text));
-            ui.add(
-                Label::new(
-                    RichText::new(format!("Установлена версия {} (Rust, без WebView-движка).", APP_VERSION))
-                        .font(f_rg(12.5))
-                        .color(pal.text2),
-                )
-                .wrap(),
-            );
-            let status = if self.update.checking {
-                "Проверяем обновления…".to_string()
-            } else if let Some(info) = &self.update.info {
-                format!("Доступна версия {}.", info.version)
-            } else if let Some(err) = self.update.error.clone() {
-                err
-            } else if self.update.last_checked.is_some() {
-                format!("У вас последняя версия — {}.", APP_VERSION)
-            } else {
-                "Проверка обновлений ещё не выполнялась.".to_string()
-            };
-            ui.label(RichText::new(status).font(f_rg(13.5)).color(pal.text));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                let busy = self.update.checking;
-                if inline_btn(
-                    ui,
-                    &pal,
-                    Id::new("set-check-upd"),
-                    if busy { "Проверка…" } else { "Проверить обновления" },
-                    Some(IC_SYNC),
-                    BK::Primary,
-                    !busy,
-                ) {
-                    self.check_update_async(true);
-                }
-                if let Some(info) = self.update.info.clone() {
+            if cfg!(windows) {
+                ui.add(
+                    Label::new(
+                        RichText::new(format!("Установлена версия {} (Rust, без WebView-движка).", APP_VERSION))
+                            .font(f_rg(12.5))
+                            .color(pal.text2),
+                    )
+                    .wrap(),
+                );
+                let status = if self.update.checking {
+                    "Проверяем обновления…".to_string()
+                } else if let Some(info) = &self.update.info {
+                    format!("Доступна версия {}.", info.version)
+                } else if let Some(err) = self.update.error.clone() {
+                    err
+                } else if self.update.last_checked.is_some() {
+                    format!("У вас последняя версия — {}.", APP_VERSION)
+                } else {
+                    "Проверка обновлений ещё не выполнялась.".to_string()
+                };
+                ui.label(RichText::new(status).font(f_rg(13.5)).color(pal.text));
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    let busy = self.update.checking;
                     if inline_btn(
                         ui,
                         &pal,
-                        Id::new("set-upd-open"),
-                        &format!("Обновить до {}", info.version),
-                        Some(IC_DOWNLOAD),
-                        BK::Glass,
-                        true,
+                        Id::new("set-check-upd"),
+                        if busy { "Проверка…" } else { "Проверить обновления" },
+                        Some(IC_SYNC),
+                        BK::Primary,
+                        !busy,
                     ) {
-                        self.update_dialog = true;
+                        self.check_update_async(true);
                     }
-                }
-            });
+                    if let Some(info) = self.update.info.clone() {
+                        if inline_btn(
+                            ui,
+                            &pal,
+                            Id::new("set-upd-open"),
+                            &format!("Обновить до {}", info.version),
+                            Some(IC_DOWNLOAD),
+                            BK::Glass,
+                            true,
+                        ) {
+                            self.update_dialog = true;
+                        }
+                    }
+                });
+            } else {
+                ui.add(
+                    Label::new(
+                        RichText::new(format!("Установлена версия {} (Rust, egui, без WebView-движка).", APP_VERSION))
+                            .font(f_rg(12.5))
+                            .color(pal.text2),
+                    )
+                    .wrap(),
+                );
+                ui.add(
+                    Label::new(
+                        RichText::new("В Linux-версии встроенное автообновление отключено: новая версия приходит из pacman-пакета. Обновите Tishora командой «sudo pacman -Syu» или скачайте свежий пакет на странице выпусков.")
+                            .font(f_rg(13.0))
+                            .color(pal.text),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if inline_btn(ui, &pal, Id::new("set-linux-pkg"), "Скачать пакет", Some(IC_DOWNLOAD), BK::Primary, true) {
+                        let _ = webbrowser::open(UPDATE_RELEASES_URL);
+                    }
+                    if inline_btn(ui, &pal, Id::new("set-linux-site"), "Сайт Tishora", Some(IC_EXTERNAL), BK::Ghost, true) {
+                        let _ = webbrowser::open(SITE_URL);
+                    }
+                });
+            }
         });
         ui.add_space(14.0);
 
@@ -8704,18 +9015,19 @@ impl TishoraApp {
         glass_card(ui, &pal, 16, 0.0, 18, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             ui.label(RichText::new("Данные").font(f_sb(16.0)).color(pal.text));
+            let data_note = if cfg!(windows) {
+                "Настройки, входы и библиотека хранятся локально в tishora.json. При первом запуске данные переносятся из прошлой версии автоматически, а локальные аудиофайлы снова добавляются в разделе «Библиотека → Локальные файлы» — они никуда не загружаются."
+            } else {
+                "Настройки, входы и библиотека хранятся локально в tishora.json (каталог ~/.config/tishora или $XDG_CONFIG_HOME/tishora). Локальные аудиофайлы добавляются в разделе «Библиотека → Локальные файлы» — они никуда не загружаются."
+            };
             ui.add(
-                Label::new(
-                    RichText::new("Настройки, входы и библиотека хранятся локально в tishora.json. При первом запуске данные переносятся из прошлой версии автоматически, а локальные аудиофайлы снова добавляются в разделе «Библиотека → Локальные файлы» — они никуда не загружаются.")
-                        .font(f_rg(12.5))
-                        .color(pal.text2),
-                )
+                Label::new(RichText::new(data_note).font(f_rg(12.5)).color(pal.text2))
                 .wrap(),
             );
             ui.add(Label::new(RichText::new(data_dir_display()).monospace().size(12.0).color(pal.accent2)).selectable(true));
             ui.add_space(4.0);
             if inline_btn(ui, &pal, Id::new("set-open-data"), "Открыть папку с данными", Some(IC_FOLDER), BK::Glass, true) {
-                let _ = std::process::Command::new("explorer").arg(data_dir_display()).spawn();
+                open_folder_in_file_manager(&data_dir_display());
             }
         });
         ui.add_space(14.0);
@@ -8731,15 +9043,19 @@ impl TishoraApp {
                     ui.label(RichText::new(format!("Версия {} · Лицензия MIT", APP_VERSION)).font(f_rg(11.5)).color(text3(&pal)));
                 });
             });
-            ui.add(
-                Label::new(
-                    RichText::new(format!(
-                        "Tishora {} — нативный музыкальный плеер для Windows (Rust, egui) и Android (Kotlin, Jetpack Compose). Яндекс Музыка, VK Музыка, Spotify и локальные файлы.",
-                        APP_VERSION
-                    ))
-                    .font(f_rg(12.5))
-                    .color(pal.text2),
+            let about_text = if cfg!(windows) {
+                format!(
+                    "Tishora {} — нативный музыкальный плеер для Windows (Rust, egui) и Android (Kotlin, Jetpack Compose). Яндекс Музыка, VK Музыка, Spotify и локальные файлы.",
+                    APP_VERSION
                 )
+            } else {
+                format!(
+                    "Tishora {} — нативный музыкальный плеер для Windows, Linux (Rust, egui) и Android (Kotlin, Jetpack Compose). Яндекс Музыка, VK Музыка, Spotify и локальные файлы. Linux-версия ставится из pacman-пакета и обновляется вместе с системой.",
+                    APP_VERSION
+                )
+            };
+            ui.add(
+                Label::new(RichText::new(about_text).font(f_rg(12.5)).color(pal.text2))
                 .wrap(),
             );
             ui.add_space(4.0);
@@ -8756,6 +9072,17 @@ impl TishoraApp {
             });
         });
     }
+}
+
+/// Открывает каталог в системном файловом менеджере: Проводник на Windows,
+/// `xdg-open` (Freedesktop) на Linux и других Unix-системах.
+fn open_folder_in_file_manager(path: &str) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 // ------------------------------------------------------------------ экран «Сейчас играет»
@@ -9875,6 +10202,11 @@ impl eframe::App for TishoraApp {
         // в фазе растворения он уже под ней и плавно проявляется.
         if reveal_ui {
             self.main_ui(ctx);
+        }
+        // Linux: невидимые полосы по краям окна для изменения размера.
+        #[cfg(target_os = "linux")]
+        if reveal_ui {
+            linux_resize_handles(ctx);
         }
         if splash_active {
             self.splash_overlay(ctx, splash_t, splash_mul);

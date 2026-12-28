@@ -4,6 +4,9 @@
 //!   Tishora.exe                         — обычный запуск
 //!   Tishora.exe --after-update [--wait-pid N] — запуск после обновления (ждёт выхода старого процесса)
 //!   Tishora.exe --apply-update <путь> [--wait-pid N] — замена exe на месте, если старая копия ещё работает
+//!
+//! В Linux-сборке встроенное автообновление отключено (новая версия ставится
+//! пакетным менеджером), поэтому служебные режимы обновления есть только на Windows.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -15,12 +18,15 @@ mod theme;
 mod ui;
 mod wave;
 
+#[cfg(windows)]
 use std::time::Duration;
 
+#[cfg(windows)]
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
+#[cfg(windows)]
 fn wait_pid(pid: u32, max_wait: Duration) {
     if pid == 0 {
         return;
@@ -37,6 +43,7 @@ fn wait_pid(pid: u32, max_wait: Duration) {
     }
 }
 
+#[cfg(windows)]
 fn copy_with_retry(from: &std::path::Path, to: &std::path::Path) -> bool {
     for _ in 0..40 {
         if std::fs::copy(from, to).is_ok() {
@@ -47,6 +54,7 @@ fn copy_with_retry(from: &std::path::Path, to: &std::path::Path) -> bool {
     false
 }
 
+#[cfg(windows)]
 fn apply_update_mode(target: &str, pid: u32) -> bool {
     wait_pid(pid, Duration::from_secs(20));
     let Ok(me) = std::env::current_exe() else { return false };
@@ -64,15 +72,19 @@ fn apply_update_mode(target: &str, pid: u32) -> bool {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let wait = arg_value(&args, "--wait-pid").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    // Служебные режимы автообновления (Windows): заменить exe и перезапуститься.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        let wait = arg_value(&args, "--wait-pid").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
 
-    if let Some(target) = arg_value(&args, "--apply-update") {
-        apply_update_mode(&target, wait);
-        return;
-    }
-    if args.iter().any(|a| a == "--after-update") {
-        wait_pid(wait, Duration::from_secs(20));
+        if let Some(target) = arg_value(&args, "--apply-update") {
+            apply_update_mode(&target, wait);
+            return;
+        }
+        if args.iter().any(|a| a == "--after-update") {
+            wait_pid(wait, Duration::from_secs(20));
+        }
     }
     store::cleanup_old_exe();
 

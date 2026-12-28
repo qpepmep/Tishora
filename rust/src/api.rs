@@ -7,9 +7,13 @@ use md5::Md5;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(windows)]
+use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Tishora/3.0.0";
@@ -2751,8 +2755,13 @@ pub fn vk_tracks_by_ids(cfg: &VkCfg, ids: &[String]) -> Result<Vec<Track>, Strin
 }
 
 // ================================================================== ОБНОВЛЕНИЯ
+//
+// Встроенное автообновление есть только в версии для Windows: она сама скачивает
+// новый `Tishora.exe`. В Linux-сборке обновления ставит пакетный менеджер
+// (`sudo pacman -Syu`), поэтому проверка всегда отвечает «обновлений нет».
 
 #[derive(Clone, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct UpdateInfo {
     pub version: String,
     pub notes: String,
@@ -2762,11 +2771,13 @@ pub struct UpdateInfo {
     pub sha256: String,
 }
 
+#[cfg(windows)]
 pub fn parse_version(s: &str) -> Vec<u64> {
     s.trim().trim_start_matches(['v', 'V']).split(|c: char| !c.is_ascii_digit())
         .filter(|p| !p.is_empty()).filter_map(|p| p.parse::<u64>().ok()).collect()
 }
 
+#[cfg(windows)]
 fn version_newer(latest: &str, current: &str) -> bool {
     let a = parse_version(latest);
     let b = parse_version(current);
@@ -2783,6 +2794,7 @@ fn version_newer(latest: &str, current: &str) -> bool {
     false
 }
 
+#[cfg(windows)]
 pub fn check_update(current: &str) -> Result<Option<UpdateInfo>, String> {
     let ag = agent(15);
     let data = match get_json(&ag, UPDATE_API_URL, &[("Accept", "application/vnd.github+json"), ("X-GitHub-Api-Version", "2022-11-28")]) {
@@ -2842,7 +2854,15 @@ pub fn check_update(current: &str) -> Result<Option<UpdateInfo>, String> {
     }))
 }
 
+/// Linux-сборка не обновляет сама себя: новая версия ставится из пакета
+/// (`sudo pacman -Syu`), поэтому проверка всегда сообщает, что обновлений нет.
+#[cfg(not(windows))]
+pub fn check_update(_current: &str) -> Result<Option<UpdateInfo>, String> {
+    Ok(None)
+}
+
 /// Скачивает новый `Tishora.exe` во временный файл, проверяет размер и sha256.
+#[cfg(windows)]
 pub fn download_update(info: &UpdateInfo, dest: &Path, progress: &AtomicU64) -> Result<(), String> {
     let ag = agent(300);
     let resp = match ag.get(&info.url).call() {
@@ -2888,6 +2908,13 @@ pub fn download_update(info: &UpdateInfo, dest: &Path, progress: &AtomicU64) -> 
     Ok(())
 }
 
+/// В Linux-сборке автообновление отключено (см. `check_update`).
+#[cfg(not(windows))]
+pub fn download_update(_info: &UpdateInfo, _dest: &Path, _progress: &AtomicU64) -> Result<(), String> {
+    Err("Автообновление доступно только в версии для Windows. В Linux обновляйте Tishora через пакетный менеджер.".into())
+}
+
+#[cfg(windows)]
 fn looks_like_exe(path: &Path) -> bool {
     match fs::read(path) {
         Ok(b) => b.len() > 1024 && b.starts_with(b"MZ"),

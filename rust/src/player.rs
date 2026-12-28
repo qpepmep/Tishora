@@ -1,4 +1,5 @@
-//! Аудиопоток Tishora: rodio (WASAPI) + загрузка потока в кэш `%LOCALAPPDATA%\Tishora\cache`.
+//! Аудиопоток Tishora: rodio (WASAPI на Windows, ALSA/PipeWire на Linux) и
+//! загрузка потока в кэш: `%LOCALAPPDATA%\Tishora\cache` на Windows, `~/.cache/tishora` на Linux.
 
 use crate::api;
 use crate::store;

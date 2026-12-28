@@ -1,5 +1,7 @@
-//! Данные Tishora: модель, сохранение в `%APPDATA%\Tishora\tishora.json` и однократная
-//! миграция из профиля WebView2 (LevelDB Local Storage) прошлой версии.
+//! Данные Tishora: модель и сохранение настроек. На Windows это
+//! `%APPDATA%\Tishora\tishora.json` (плюс однократная миграция из профиля
+//! WebView2 прошлой версии), на Linux — XDG-каталоги:
+//! `~/.config/tishora/tishora.json`, кэш `~/.cache/tishora`, данные `~/.local/share/tishora`.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -52,6 +54,8 @@ pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Каталог настроек и `tishora.json`.
+#[cfg(windows)]
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -62,6 +66,15 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+#[cfg(not(windows))]
+pub fn data_dir() -> PathBuf {
+    let dir = xdg_base("XDG_CONFIG_HOME", ".config").join("tishora");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Локальные данные приложения (на Windows `%LOCALAPPDATA%\Tishora`).
+#[cfg(windows)]
 pub fn local_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -72,10 +85,50 @@ pub fn local_dir() -> PathBuf {
     dir
 }
 
+#[cfg(not(windows))]
+pub fn local_dir() -> PathBuf {
+    let dir = xdg_base("XDG_DATA_HOME", ".local/share").join("tishora");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Кэш загруженных треков: `%LOCALAPPDATA%\Tishora\cache` или `~/.cache/tishora`.
+#[cfg(windows)]
 pub fn cache_dir() -> PathBuf {
     let dir = local_dir().join("cache");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+#[cfg(not(windows))]
+pub fn cache_dir() -> PathBuf {
+    let dir = xdg_base("XDG_CACHE_HOME", ".cache").join("tishora");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Базовый каталог по правилам XDG: переменная окружения (только абсолютный путь),
+/// иначе `$HOME/<fallback>`, иначе текущий каталог.
+#[cfg(not(windows))]
+fn xdg_base(var: &str, fallback_rel: &str) -> PathBuf {
+    xdg_base_from(std::env::var_os(var), std::env::var_os("HOME"), fallback_rel)
+}
+
+#[cfg(not(windows))]
+fn xdg_base_from(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>, fallback_rel: &str) -> PathBuf {
+    if let Some(v) = xdg {
+        let p = PathBuf::from(v);
+        if p.is_absolute() {
+            return p;
+        }
+    }
+    if let Some(h) = home {
+        let p = PathBuf::from(h);
+        if p.is_absolute() {
+            return p.join(fallback_rel);
+        }
+    }
+    PathBuf::from(".")
 }
 
 pub fn update_dir() -> PathBuf {
@@ -586,6 +639,7 @@ pub fn random_hex(bytes: usize) -> String {
 
 // ------------------------------------------------------------------ миграция из WebView2
 
+#[cfg(windows)]
 fn migrate_from_webview() -> Option<Store> {
     let base = std::env::var_os("APPDATA").map(PathBuf::from)?;
     let mut candidates = vec![
@@ -724,6 +778,7 @@ fn migrate_from_webview() -> Option<Store> {
 
 // ---- LevelDB Local Storage: ключ `_origin\0<enc><key>`, значение `<enc><value>`
 
+#[cfg(windows)]
 fn decode_localstorage(k: &[u8], v: &[u8]) -> Option<(String, String)> {
     let nul = k.iter().position(|&b| b == 0)?;
     if k[0] != b'_' {
@@ -747,6 +802,7 @@ fn decode_localstorage(k: &[u8], v: &[u8]) -> Option<(String, String)> {
     Some((key, decode_storage_str(&v[1..])))
 }
 
+#[cfg(windows)]
 fn decode_storage_str(b: &[u8]) -> String {
     let utf16 = b.len() >= 4 && b.len() % 2 == 0
         && b.chunks(2).take(12).filter(|c| c[1] == 0 && c[0] != 0).count() >= 3;
@@ -758,6 +814,7 @@ fn decode_storage_str(b: &[u8]) -> String {
     }
 }
 
+#[cfg(windows)]
 fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut r: u64 = 0;
     let mut shift = 0;
@@ -777,6 +834,7 @@ fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
 
 // ---- SSTable (.ldb): блоки Snappy, index-блок, записи с общими префиксами ключей
 
+#[cfg(windows)]
 fn table_entries(d: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     if d.len() < 48 {
@@ -805,6 +863,7 @@ fn table_entries(d: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     out
 }
 
+#[cfg(windows)]
 fn read_block(d: &[u8], off: usize, size: usize) -> Option<Vec<u8>> {
     let raw = d.get(off..off.checked_add(size)?)?;
     let ctype = *d.get(off + size)?;
@@ -815,6 +874,7 @@ fn read_block(d: &[u8], off: usize, size: usize) -> Option<Vec<u8>> {
     }
 }
 
+#[cfg(windows)]
 fn block_entries(block: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     if block.len() < 4 {
@@ -843,6 +903,7 @@ fn block_entries(block: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
 
 // ---- Write-Ahead Log (.log): физические записи по 32 КБ + WriteBatch
 
+#[cfg(windows)]
 fn log_entries(d: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -883,6 +944,7 @@ fn log_entries(d: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
     out
 }
 
+#[cfg(windows)]
 fn process_batch(b: &[u8], out: &mut Vec<(Vec<u8>, Vec<u8>)>) {
     if b.len() < 12 {
         return;
@@ -909,13 +971,21 @@ fn process_batch(b: &[u8], out: &mut Vec<(Vec<u8>, Vec<u8>)>) {
     }
 }
 
+/// На Linux профиля WebView2 нет — переносить нечего.
+#[cfg(not(windows))]
+fn migrate_from_webview() -> Option<Store> {
+    None
+}
+
 /// Путь к папке данных (для настроек).
 pub fn data_dir_display() -> String {
     data_dir().to_string_lossy().into_owned()
 }
 
-/// Удаляет устаревшие файлы после обновления (`Tishora.exe.old`).
+/// Удаляет устаревшие файлы после обновления (`Tishora.exe.old` и недокачанные `.part`).
 pub fn cleanup_old_exe() {
+    // `Tishora.exe.old` остаётся только после подмены exe автообновлением Windows.
+    #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let old = exe.with_extension("exe.old");
         if old.exists() {
@@ -1078,5 +1148,23 @@ mod tests {
         assert!(!restored.toggle_liked("yandex:555"));
         assert!(restored.liked_tracks().is_empty());
         assert!(restored.find_track("yandex:555").is_some());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn xdg_paths_follow_spec_and_fall_back_to_home() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        // Абсолютный путь в XDG-переменной имеет приоритет.
+        let base = super::xdg_base_from(Some(OsString::from("/tmp/xdg-config")), Some(OsString::from("/home/user")), ".config");
+        assert_eq!(base, PathBuf::from("/tmp/xdg-config"));
+        // Пустая или относительная переменная игнорируется — берём ~/.config.
+        let base = super::xdg_base_from(Some(OsString::from("relative/dir")), Some(OsString::from("/home/user")), ".config");
+        assert_eq!(base, PathBuf::from("/home/user/.config"));
+        let base = super::xdg_base_from(None, Some(OsString::from("/home/user")), ".cache");
+        assert_eq!(base, PathBuf::from("/home/user/.cache"));
+        // Без HOME — текущий каталог, чтобы приложение всё равно запустилось.
+        let base = super::xdg_base_from(None, None, ".local/share");
+        assert_eq!(base, PathBuf::from("."));
     }
 }

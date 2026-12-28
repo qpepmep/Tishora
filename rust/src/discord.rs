@@ -1,4 +1,5 @@
-//! Discord Rich Presence через локальный IPC (named pipe).
+//! Discord Rich Presence через локальный IPC: named pipe на Windows и
+//! Unix-сокет (`$XDG_RUNTIME_DIR/discord-ipc-N`, запасной вариант — `/tmp`) на Linux.
 //!
 //! Соединение и обновления идут в отдельном потоке: если Discord не запущен,
 //! закрылся или отклонил Application ID, плеер продолжает работать без задержек.
@@ -9,15 +10,16 @@ use crate::player::State as PlayState;
 use crate::store::{now_ms, Track};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+#[cfg(windows)]
+type IpcStream = std::fs::File;
+#[cfg(unix)]
+type IpcStream = std::os::unix::net::UnixStream;
 
 /// Application ID приложения «Tishora Media» из Discord Developer Portal.
 pub const DEFAULT_CLIENT_ID: &str = "1585588773876539434";
@@ -127,10 +129,157 @@ impl Drop for DiscordRpc {
     }
 }
 
+// ------------------------------------------------------------------ транспорт
+
+/// Подключается к Discord по локальному IPC. Windows — named pipe
+/// `\\.\pipe\discord-ipc-N`, Linux — Unix-сокет `discord-ipc-N` в каталоге
+/// `$XDG_RUNTIME_DIR` (запасные варианты: `$TMPDIR`, `/tmp`).
+#[cfg(windows)]
+fn ipc_connect() -> Option<IpcStream> {
+    use std::fs::OpenOptions;
+    for i in 0..10 {
+        let path = format!(r"\\.\pipe\discord-ipc-{}", i);
+        if let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) {
+            return Some(file);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn ipc_connect() -> Option<IpcStream> {
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let base = PathBuf::from(dir);
+        // Flatpak- и Snap-сборки Discord держат сокет в своём подкаталоге.
+        push(base.join("app/com.discordapp.Discord"));
+        push(base.join("snap.discord"));
+        push(base);
+    }
+    for var in ["TMPDIR", "TMP", "TEMP"] {
+        if let Some(dir) = std::env::var_os(var) {
+            push(PathBuf::from(dir));
+        }
+    }
+    push(PathBuf::from("/tmp"));
+    for dir in dirs {
+        for i in 0..10 {
+            let path = dir.join(format!("discord-ipc-{}", i));
+            if let Ok(stream) = UnixStream::connect(&path) {
+                // Сокет неблокирующий: читаем только уже пришедшие байты и
+                // никогда не задерживаем фоновый поток ожиданием Discord.
+                if stream.set_nonblocking(true).is_ok() {
+                    return Some(stream);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Дозаписывает кадр целиком. На Unix сокет неблокирующий, поэтому при
+/// переполнении буфера отправки ненадолго ждём, пока Discord его примет.
+#[cfg(windows)]
+fn ipc_write_all(stream: &mut IpcStream, data: &[u8]) -> Result<(), String> {
+    stream.write_all(data).map_err(|e| e.to_string())
+}
+
+#[cfg(unix)]
+fn ipc_write_all(stream: &mut IpcStream, data: &[u8]) -> Result<(), String> {
+    use std::io::ErrorKind;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut written = 0usize;
+    while written < data.len() {
+        match stream.write(&data[written..]) {
+            Ok(0) => return Err("Discord закрыл подключение".into()),
+            Ok(n) => written += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("Discord не принимает данные".into());
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// Читает только уже доступные байты в `out`.
+/// `Ok(true)` — что-то прочитано, `Ok(false)` — данных пока нет, `Err` — разрыв.
+#[cfg(windows)]
+fn ipc_read_available(stream: &mut IpcStream, out: &mut Vec<u8>) -> Result<bool, String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let mut available: u32 = 0;
+    let ok = unsafe {
+        PeekNamedPipe(
+            stream.as_raw_handle() as HANDLE,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut available,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err("Discord закрыл подключение".into());
+    }
+    if available == 0 {
+        return Ok(false);
+    }
+    let want = (available as usize).min(64 * 1024).max(8);
+    let mut buf = vec![0u8; want];
+    let n = stream.read(&mut buf).map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err("Discord закрыл подключение".into());
+    }
+    out.extend_from_slice(&buf[..n]);
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn ipc_read_available(stream: &mut IpcStream, out: &mut Vec<u8>) -> Result<bool, String> {
+    use std::io::ErrorKind;
+    let mut buf = [0u8; 64 * 1024];
+    let mut got = false;
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                // Сначала отдаём то, что успели прочитать в этом заходе.
+                if got {
+                    return Ok(true);
+                }
+                return Err("Discord закрыл подключение".into());
+            }
+            Ok(n) => {
+                out.extend_from_slice(&buf[..n]);
+                got = true;
+                // Не вычитываем бесконечно: остаток заберём на следующем тике.
+                if out.len() >= 64 * 1024 {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(got),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 // ------------------------------------------------------------------ протокол
 
 struct Connection {
-    file: File,
+    stream: IpcStream,
     pending: Vec<u8>,
     queue: VecDeque<Value>,
     client_id: String,
@@ -143,44 +292,27 @@ impl Connection {
         frame.extend_from_slice(&opcode.to_le_bytes());
         frame.extend_from_slice(&(text.len() as u32).to_le_bytes());
         frame.extend_from_slice(&text);
-        self.file.write_all(&frame).map_err(|e| e.to_string())?;
-        self.file.flush().map_err(|e| e.to_string())
+        ipc_write_all(&mut self.stream, &frame)?;
+        self.stream.flush().map_err(|e| e.to_string())
     }
 
-    /// Читает из named pipe только уже доступные байты, чтобы никогда не
+    /// Читает из IPC только уже доступные байты, чтобы никогда не
     /// блокировать фоновый поток ожиданием ответа Discord.
     fn pump(&mut self) -> Result<(), String> {
         loop {
             self.parse_pending();
-            let mut available: u32 = 0;
-            let ok = unsafe {
-                PeekNamedPipe(
-                    self.file.as_raw_handle() as HANDLE,
-                    std::ptr::null_mut(),
-                    0,
-                    std::ptr::null_mut(),
-                    &mut available,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 {
-                // Discord может прислать CLOSE-кадр и сразу закрыть pipe:
-                // сначала отдаём то, что уже прочитали, и только потом ошибку.
-                if self.queue.is_empty() {
-                    return Err("Discord закрыл подключение".into());
+            match ipc_read_available(&mut self.stream, &mut self.pending) {
+                Ok(true) => continue,
+                Ok(false) => break,
+                Err(e) => {
+                    // Discord может прислать CLOSE-кадр и сразу закрыть соединение:
+                    // сначала отдаём то, что уже прочитали, и только потом ошибку.
+                    if self.queue.is_empty() {
+                        return Err(e);
+                    }
+                    break;
                 }
-                break;
             }
-            if available == 0 {
-                break;
-            }
-            let want = (available as usize).min(64 * 1024).max(8);
-            let mut buf = vec![0u8; want];
-            let n = self.file.read(&mut buf).map_err(|e| e.to_string())?;
-            if n == 0 {
-                return Err("Discord закрыл подключение".into());
-            }
-            self.pending.extend_from_slice(&buf[..n]);
         }
         Ok(())
     }
@@ -246,20 +378,10 @@ enum ConnectError {
     Other(String),
 }
 
-fn open_pipe() -> Option<File> {
-    for i in 0..10 {
-        let path = format!(r"\\.\pipe\discord-ipc-{}", i);
-        if let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) {
-            return Some(file);
-        }
-    }
-    None
-}
-
 fn connect(client_id: &str) -> Result<Connection, ConnectError> {
-    let file = open_pipe().ok_or(ConnectError::NotRunning)?;
+    let stream = ipc_connect().ok_or(ConnectError::NotRunning)?;
     let mut conn = Connection {
-        file,
+        stream,
         pending: Vec::new(),
         queue: VecDeque::new(),
         client_id: client_id.to_string(),

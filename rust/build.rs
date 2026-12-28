@@ -1,5 +1,6 @@
 //! Встраивает значок приложения в ресурсы `Tishora.exe`, чтобы он отображался
-//! в Проводнике, на панели задач и в Диспетчере задач.
+//! в Проводнике, на панели задач и в Диспетчере задач. На других платформах
+//! ресурсы исполняемого файла не нужны, поэтому шаг пропускается.
 
 fn main() {
     let manifest_dir = std::path::PathBuf::from(
@@ -11,10 +12,13 @@ fn main() {
     // TISHORA_SPOTIFY_CLIENT_ID при сборке и попадает в бинарник через option_env!.
     println!("cargo:rerun-if-env-changed=TISHORA_SPOTIFY_CLIENT_ID");
 
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
+    #[cfg(windows)]
+    embed_windows_resources(&icon);
+}
 
+/// Windows-only: иконка, имя файла и версия в PE-ресурсах `Tishora.exe`.
+#[cfg(windows)]
+fn embed_windows_resources(icon: &std::path::Path) {
     let icon = icon.to_str().expect("icon path is valid UTF-8");
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
     let mut res = winresource::WindowsResource::new();

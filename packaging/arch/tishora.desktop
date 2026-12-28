@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tishora
+Comment=Music player: Yandex Music, VK Music, Spotify and local files
+Comment[ru]=Музыкальный плеер: Яндекс Музыка, VK Музыка, Spotify и локальные файлы
+Exec=tishora
+Icon=tishora
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;player;audio;yandex;vk;spotify;
+StartupNotify=true
+StartupWMClass=tishora

@@ -84,3 +84,30 @@ img{display:block;max-width:100%}
  .hero-phone{width:23%;right:0}
 }
 @media(max-width:420px){#screens .shots-desktop{grid-template-columns:1fr}}
+
+
+/* Tishora ambient light — pure white highlights, no tinted hues. */
+html{background:#080808}
+body{isolation:isolate;background:transparent}
+body:before{z-index:-2;background:linear-gradient(180deg,#090909 0%,#080808 48%,#0b0b0b 100%)}
+body:after{content:"";position:fixed;inset:-22%;z-index:-1;pointer-events:none;opacity:.82;
+ background:
+  radial-gradient(ellipse 32% 28% at 17% 23%,rgba(255,255,255,.13),transparent 72%),
+  radial-gradient(ellipse 28% 35% at 82% 18%,rgba(255,255,255,.105),transparent 72%),
+  radial-gradient(ellipse 38% 30% at 65% 72%,rgba(255,255,255,.095),transparent 74%),
+  radial-gradient(ellipse 28% 34% at 14% 82%,rgba(255,255,255,.075),transparent 74%);
+ background-size:150% 150%;filter:blur(24px);
+ animation:ambientDrift 32s ease-in-out infinite alternate}
+.backdrop{z-index:-1;opacity:1}
+.blob{display:block;position:absolute;width:clamp(280px,38vw,620px);height:clamp(280px,38vw,620px);border-radius:50%;filter:blur(95px);mix-blend-mode:screen;opacity:.14;will-change:transform}
+.blob-1{left:-13%;top:5%;background:radial-gradient(circle,rgba(255,255,255,.78),rgba(255,255,255,.17) 38%,transparent 70%);animation:blobFloatOne 28s ease-in-out infinite alternate}
+.blob-2{right:-15%;top:14%;width:clamp(300px,42vw,700px);height:clamp(300px,42vw,700px);background:radial-gradient(circle,rgba(255,255,255,.68),rgba(255,255,255,.13) 42%,transparent 70%);animation:blobFloatTwo 34s ease-in-out infinite alternate}
+.blob-3{left:28%;top:38%;width:clamp(260px,34vw,540px);height:clamp(260px,34vw,540px);background:radial-gradient(circle,rgba(255,255,255,.58),rgba(255,255,255,.11) 40%,transparent 72%);animation:blobFloatThree 39s ease-in-out infinite alternate}
+.blob-4{right:4%;bottom:-22%;width:clamp(300px,40vw,650px);height:clamp(300px,40vw,650px);background:radial-gradient(circle,rgba(255,255,255,.62),rgba(255,255,255,.12) 42%,transparent 72%);animation:blobFloatOne 37s ease-in-out infinite alternate-reverse}
+.blob-5{left:-18%;bottom:-25%;width:clamp(300px,42vw,700px);height:clamp(300px,42vw,700px);background:radial-gradient(circle,rgba(255,255,255,.5),rgba(255,255,255,.09) 40%,transparent 72%);animation:blobFloatTwo 42s ease-in-out infinite alternate-reverse}
+.grain{opacity:.045;mix-blend-mode:soft-light}
+@keyframes ambientDrift{0%{transform:translate3d(-2%,0,0) scale(1);background-position:0% 40%}50%{transform:translate3d(1.5%,-1%,0) scale(1.04);background-position:60% 20%}100%{transform:translate3d(0,2%,0) scale(1.08);background-position:100% 70%}}
+@keyframes blobFloatOne{0%{transform:translate3d(-5%,0,0) scale(.92)}100%{transform:translate3d(12%,13%,0) scale(1.12)}}
+@keyframes blobFloatTwo{0%{transform:translate3d(4%,-5%,0) scale(1.08)}100%{transform:translate3d(-12%,12%,0) scale(.9)}}
+@keyframes blobFloatThree{0%{transform:translate3d(0,8%,0) scale(.88)}100%{transform:translate3d(8%,-10%,0) scale(1.16)}}
+@media(prefers-reduced-motion:reduce){body:after,.blob{animation:none!important}}

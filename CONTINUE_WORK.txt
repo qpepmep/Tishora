@@ -251,3 +251,28 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 НЕ СДЕЛАНО
 - Не закоммичено и не запушено в qpepmep/Tishora; версия, CHANGELOG и README не менялись.
 - C:\Users\vaaaa\Downloads\Tishora.exe (запущен, PID 16140) и C:\Users\vaaaa\OneDrive\Documents\Проект по умолчанию\Tishora (копия 0.2.1) не обновлялись — нужно решение пользователя.
+
+=== РЕЛИЗ 0.2.3: ЗАСТАВКА ПРИ ЗАПУСКЕ И НАДЁЖНЫЕ ЛАЙКИ (28 декабря 2026) ===
+
+ПРИЧИНА
+- Пользователь попросил обновить версию в репозитории после проверки заставки и починки «Мне нравится». Изменения из раздела выше вошли в выпуск 0.2.3.
+
+ЧТО ВОШЛО В 0.2.3
+- Версия поднята до 0.2.3: rust/Cargo.toml, rust/Cargo.lock, rust/src/store.rs (APP_VERSION), rust/src/main.rs (doc-комментарий), rust/src/ui.rs (CHANGELOG: новая запись 0.2.3 + текущая версия).
+- CHANGELOG.md и CHANGELOG.en.md: раздел 0.2.3 (заставка при запуске, собственный таймлайн, «Мне нравится» снова показывает треки, восстановление старых лайков, Android без изменений).
+- README.md: версия 0.2.3, новые пункты о заставке и надёжных лайках, пример команды релиза, English (short).
+- docs/: index.html обновлён до 0.2.3 (мета-теги, hero, платформы, таймлайн, блок релизов, окно скачивания, SHA-256), releases.json и js/releases-data.js (запись 0.2.3, latest v0.2.3, 0.2.2 переведён на /releases/download/v0.2.2/... и latest: false), добавлен скриншот docs/assets/screens/desktop-splash.webp (из кадра shot-2500.png, 16 406 байт) и карточка в галерее.
+- Android-исходники и APK не менялись (0.2.0).
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 69 тестов — 65 passed, 0 failed, 4 ignored; cargo build --release: успешно, 0 предупреждений.
+- rust/target/release/Tishora.exe: 9 691 648 байт, SHA256 307CB176475366C8348FCE0B9ECA2A54FB2C6F11833D3BF620C01D670374302E, ProductVersion/FileVersion 0.2.3.
+- Заставка 0.2.3 снята на экране (13 кадров splash-shots\shot-*.png), в углу «v0.2.3»; shot-2500.png → docs/assets/screens/desktop-splash.webp.
+- HTML сайта разобран без ошибок, releases.json валиден, releases-data.js совпадает с releases.json.
+
+ПУБЛИКАЦИЯ
+- Коммит eb4aad9acb416c6a6a95c2053f347c0d942bdfe8 «Release Tishora 0.2.3: startup splash and reliable likes» (main), тег v0.2.3 указывает на него.
+- GitHub Release v0.2.3 (latest, не draft, не prerelease): Tishora.exe (9 691 648 байт, sha256 307cb176475366c8348fce0b9eca2a54fb2c6f11833d3bf620c01d670374302e) и Tishora-android.apk (0.2.0, 26 775 217 байт, sha256 9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9).
+- GitHub Pages: сборка для eb4aad9 завершена (status built); https://qpepmep.github.io/Tishora/ отдаёт 0.2.3 (index.html, releases.json, js/releases-data.js, desktop-splash.webp проверены).
+- Скачивание releases/latest/download/Tishora.exe и Tishora-android.apk совпало по размеру и SHA-256; скрипт проверки — C:\Users\vaaaa\AppData\Local\Temp\opencode\verify_release_023.py (ALL OK).
+- C:\Users\vaaaa\Downloads\Tishora.exe (запущен, PID 16140), C:\Users\vaaaa\OneDrive\Documents\Проект по умолчанию\Tishora (копия 0.2.1) и реальный %APPDATA%\Tishora\tishora.json не трогались.

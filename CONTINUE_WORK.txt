@@ -328,3 +328,11 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 - cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 71 passed, 0 failed, 4 ignored; cargo build --release: успешно, 0 предупреждений.
 - rust/target/release/Tishora.exe: 9 710 080 байт, SHA256 9E557D754B56452548C6381BF3A91990A7BBFA061CFBAAB7184F6C91BDD1EDE5, ProductVersion/FileVersion 0.2.4.
 - HTML сайта разобран без ошибок, все ссылки на ассеты существуют, releases.json валиден (17 выпусков), releases-data.js совпадает с releases.json.
+
+ПУБЛИКАЦИЯ
+- Коммит f824f4c9b4502f604d13c0389956942b6bfbbfa6 «Release Tishora 0.2.4: Dark, Light and living Liquid Glass» (main), тег v0.2.4 указывает на него.
+- GitHub Release v0.2.4 (latest, не draft, не prerelease, target main): «Tishora 0.2.4 — оформление: „Тёмная“, „Светлая“ и живой Liquid Glass»; ассеты Tishora.exe (9 710 080 байт, sha256 9e557d754b56452548c6381bf3a91990a7bbfa061cfbaab7184f6c91bdd1ede5) и Tishora-android.apk (0.2.0, 26 775 217 байт, sha256 9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9).
+- GitHub Pages: сборка для f824f4c завершена (status built); https://qpepmep.github.io/Tishora/ отдаёт 0.2.4 (index.html, releases.json, js/releases-data.js, desktop-home/themes/light/neon/sakura/versions/integrations.webp проверены; desktop-minimal.webp — 404).
+- Скачивание releases/latest/download/Tishora.exe и Tishora-android.apk совпало по размеру и SHA-256; скрипт проверки — C:\Users\vaaaa\AppData\Local\Temp\opencode\verify_release_024.py (ALL OK, 41 проверка; лог verify-live-024.txt).
+- README на GitHub: скриншоты home-1440.jpg, modal-change-style.jpg, theme-light.jpg, theme-neon.jpg, theme-sakura.jpg отдаются как JPEG.
+- C:\Users\vaaaa\Downloads\Tishora.exe (PID 9476, 0.2.3, 9 691 648 байт), C:\Users\vaaaa\OneDrive\Documents\Проект по умолчанию\Tishora и реальный %APPDATA%\Tishora\tishora.json не трогались; Tishora.exe в Downloads может обновиться сам через автообновление.

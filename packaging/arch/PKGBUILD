@@ -1,0 +1,62 @@
+# Maintainer: Tishora contributors
+pkgname=tishora
+pkgver=0.2.4
+pkgrel=1
+pkgdesc="Calm music player for Yandex Music, VK Music, Spotify and local files"
+arch=('x86_64')
+url="https://github.com/qpepmep/Tishora"
+license=('MIT')
+# GCC LTO из makepkg.conf (-flto=auto) ломает сборку ring: его C-объекты
+# компилируются GCC, а итоговая ссылка идёт через lld от rustc.
+options=('!lto' '!debug')
+depends=(
+  'alsa-lib'
+  'hicolor-icon-theme'
+  'libglvnd'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'ttf-dejavu'
+  'wayland'
+  'xdg-utils'
+)
+makedepends=('rust' 'pkgconf')
+optdepends=(
+  'xdg-desktop-portal: системные диалоги выбора файлов и фоновых картинок'
+  'xdg-desktop-portal-gtk: бэкенд портала для рабочих столов GTK'
+  'xdg-desktop-portal-kde: бэкенд портала для KDE Plasma'
+  'pipewire-alsa: вывод звука через PipeWire'
+  'pulseaudio-alsa: вывод звука через PulseAudio'
+)
+# В теге v0.2.4 ещё нет Linux-порта, поэтому архив закреплён за коммитом
+# (он входит в историю main и содержит исходники Linux-версии 0.2.4).
+_commit='8c75ac93fdf9185238e176b64186de8e52e05fb3'
+source=("$pkgname-$pkgver.tar.gz::https://github.com/qpepmep/Tishora/archive/$_commit.tar.gz")
+sha256sums=('06e36a3a132480b436e24a8be9edfb9ae110a1cf3dcd74d5c0d5a915f4c9b0ac')
+
+build() {
+  cd "$srcdir/Tishora-$_commit/rust"
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$srcdir=/usr/src/debug/$pkgname"
+  cargo build --release --locked --target-dir "$srcdir/target"
+}
+
+check() {
+  cd "$srcdir/Tishora-$_commit/rust"
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$srcdir=/usr/src/debug/$pkgname"
+  cargo test --release --locked --target-dir "$srcdir/target"
+}
+
+package() {
+  install -Dm755 "$srcdir/target/release/Tishora" "$pkgdir/usr/bin/tishora"
+  install -Dm644 "$srcdir/Tishora-$_commit/packaging/arch/tishora.desktop" \
+    "$pkgdir/usr/share/applications/tishora.desktop"
+  install -Dm644 "$srcdir/Tishora-$_commit/icon.png" \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/tishora.png"
+  install -Dm644 "$srcdir/Tishora-$_commit/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/Tishora-$_commit/rust/assets/MaterialIcons-LICENSE.txt" \
+    "$pkgdir/usr/share/licenses/$pkgname/MaterialIcons-LICENSE.txt"
+}

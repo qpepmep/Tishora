@@ -1,0 +1,138 @@
+# CI для Linux-версии Tishora (Arch Linux).
+#
+# Файл лежит здесь, а не в .github/workflows/, потому что текущий токен
+# gh не имеет scope `workflow` и GitHub отклоняет пуш файлов из
+# .github/workflows/. Чтобы включить CI, скопируйте файл:
+#
+#   gh auth refresh -h github.com -s workflow
+#   mkdir -p .github/workflows
+#   cp packaging/ci/linux.yml .github/workflows/linux.yml
+#   git add .github/workflows/linux.yml && git commit -m "Add Linux CI" && git push
+#
+# Либо запустите проверки вручную (те же шаги, что и в джобе arch).
+name: Linux (Arch)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'packaging/**'
+      - 'icon.png'
+      - '.github/workflows/linux.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      options: --user root
+    steps:
+      - name: Update system and install build dependencies
+        run: |
+          set -euo pipefail
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm --needed \
+            git curl ca-certificates rust pkgconf \
+            alsa-lib hicolor-icon-theme \
+            libx11 libxcursor libxrandr libxi libxkbcommon libxkbcommon-x11 wayland \
+            libglvnd mesa \
+            ttf-dejavu xdg-utils desktop-file-utils namcap \
+            xorg-server-xvfb xorg-xwininfo xkeyboard-config imagemagick
+
+      - uses: actions/checkout@v4
+
+      - name: Versions
+        run: |
+          rustc --version
+          cargo --version
+          makepkg --version || true
+
+      - name: cargo check --tests (0 warnings)
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cd rust
+          cargo check --tests --locked
+
+      - name: cargo test
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cd rust
+          cargo test --locked
+
+      - name: cargo build --release
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cd rust
+          cargo build --release --locked --bin Tishora
+
+      - name: Smoke test (raw binary under Xvfb)
+        run: |
+          set -euo pipefail
+          bash packaging/smoke-test.sh rust/target/release/Tishora dist raw
+
+      - name: Build Arch package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ ! -f packaging/arch/PKGBUILD ]; then
+            echo "packaging/arch/PKGBUILD отсутствует — сборка пакета пропущена"
+            exit 0
+          fi
+          id builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+          mkdir -p /home/builder/.cargo
+          cp -a /root/.cargo/. /home/builder/.cargo/ || true
+          chown -R builder:builder /home/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && PKGDEST='$GITHUB_WORKSPACE/dist' PKGEXT='.pkg.tar.zst' makepkg --noconfirm --cleanbuild --force"
+          cp packaging/arch/PKGBUILD dist/PKGBUILD
+          ls -la dist
+          sha256sum dist/tishora-*.pkg.tar.zst | sed 's#  dist/#  #' > dist/tishora-0.2.4-1-x86_64.pkg.tar.zst.sha256
+          cat dist/tishora-0.2.4-1-x86_64.pkg.tar.zst.sha256
+
+      - name: Check package metadata (namcap)
+        run: |
+          set -euo pipefail
+          if [ ! -f packaging/arch/PKGBUILD ]; then
+            exit 0
+          fi
+          PKG="$(ls dist/tishora-*.pkg.tar.zst | head -n1)"
+          pacman -Qip "$PKG"
+          pacman -Qlp "$PKG"
+          # Предупреждения namcap про «unused shared library» ожидаемы: X11,
+          # Wayland, OpenGL и xkbcommon подгружаются через dlopen.
+          namcap "$PKG" || true
+
+      - name: Install package and smoke test installed app
+        run: |
+          set -euo pipefail
+          if [ ! -f packaging/arch/PKGBUILD ]; then
+            echo "PKGBUILD отсутствует — установка пакета пропущена"
+            exit 0
+          fi
+          PKG="$(ls dist/tishora-*.pkg.tar.zst | head -n1)"
+          echo "Пакет: $PKG"
+          pacman -U --noconfirm "$PKG"
+          test -x /usr/bin/tishora
+          test -f /usr/share/applications/tishora.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/tishora.png
+          desktop-file-validate /usr/share/applications/tishora.desktop
+          if ldd /usr/bin/tishora | grep -q "not found"; then
+            ldd /usr/bin/tishora
+            exit 1
+          fi
+          bash packaging/smoke-test.sh /usr/bin/tishora dist installed
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tishora-linux-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error

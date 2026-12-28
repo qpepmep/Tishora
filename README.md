@@ -4,15 +4,16 @@
 
 # Tishora
 
-**Спокойный музыкальный плеер для Windows и Android.**  
+**Спокойный музыкальный плеер для Windows, Linux и Android.**  
 Яндекс Музыка, VK Музыка, Spotify и локальные файлы — в одном тихом интерфейсе.
 
-Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.4** для Windows: переработанное оформление — отдельные «Тёмная» и «Светлая», девять тем, живой Liquid Glass с рабочими ползунками «Матовость» и «Выразительность» и окно «Сменить стиль» в шапке. Для Android актуальна версия **0.2.0**.
+Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.4** для Windows и Linux (Arch Linux): переработанное оформление — отдельные «Тёмная» и «Светлая», девять тем, живой Liquid Glass с рабочими ползунками «Матовость» и «Выразительность» и окно «Сменить стиль» в шапке. Для Android актуальна версия **0.2.0**.
 
 [![Скачать Tishora.exe](https://img.shields.io/badge/скачать-Tishora.exe-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=windows&logoColor=9ad1c3)](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)
+[![Скачать пакет Arch Linux](https://img.shields.io/badge/скачать-Arch%20Linux%20x86__64-1793d1?style=flat-square&labelColor=0b0c0e&logo=archlinux&logoColor=9ad1c3)](https://github.com/qpepmep/Tishora/releases/download/v0.2.4/tishora-0.2.4-1-x86_64.pkg.tar.zst)
 [![Сайт Tishora](https://img.shields.io/badge/Сайт-Tishora-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=githubpages&logoColor=9ad1c3)](https://qpepmep.github.io/Tishora/)
 
-[Скачать для Windows](https://github.com/qpepmep/Tishora/releases/latest) · [VK Музыка](#vk-музыка) · [Яндекс Музыка](#яндекс-музыка-вход-по-коду-и-воспроизведение) · [Spotify](#spotify)
+[Скачать для Windows](https://github.com/qpepmep/Tishora/releases/latest) · [Linux (Arch)](#linux-arch-linux-pacman-пакет) · [VK Музыка](#vk-музыка) · [Яндекс Музыка](#яндекс-музыка-вход-по-коду-и-воспроизведение) · [Spotify](#spotify)
 
 </div>
 
@@ -77,6 +78,32 @@ Tishora проверяет `https://api.github.com/repos/qpepmep/Tishora/release
 ### Перенос данных из прошлой версии
 
 При первом запуске Rust-версия переносит данные из профиля прошлой Tishora / Novera: читает LevelDB из `%APPDATA%\Tishora\WebView2\EBWebView\Default\Local Storage\leveldb` (или `%APPDATA%\Novera\WebView2\...`), достаёт ключи `tishora.*` и `novera.*` и сохраняет результат в `%APPDATA%\Tishora\tishora.json`. Подключённые сервисы (Яндекс Музыка, VK Музыка, Spotify), плейлисты, лайки, история и выбранная тема остаются на месте. Локальные аудиофайлы из IndexedDB прошлой версии перенести нельзя — их нужно один раз снова добавить на странице «Локальные файлы» (файлы никуда не загружаются).
+
+### Linux: Arch Linux (pacman-пакет)
+
+1. Скачайте [**`tishora-0.2.4-1-x86_64.pkg.tar.zst`**](https://github.com/qpepmep/Tishora/releases/download/v0.2.4/tishora-0.2.4-1-x86_64.pkg.tar.zst) (~5,9 МБ), а для пересборки — [`PKGBUILD`](https://github.com/qpepmep/Tishora/releases/download/v0.2.4/PKGBUILD) и контрольную сумму `tishora-0.2.4-1-x86_64.pkg.tar.zst.sha256`.
+2. Установите пакет: `sudo pacman -U ./tishora-0.2.4-1-x86_64.pkg.tar.zst` (зависимости подтянутся из репозиториев Arch). Пакет ставит `/usr/bin/tishora`, ярлык `/usr/share/applications/tishora.desktop` и иконку в `hicolor` — Tishora появится в меню приложений, запускается также командой `tishora`.
+3. Обновляйтесь обычным `sudo pacman -Syu`, когда выйдет новый пакет: встроенного автообновления в Linux-версии нет.
+
+Linux-версия собрана из того же Rust-кода (egui/eframe), что и `Tishora.exe`: те же девять тем и Liquid Glass, «Сменить стиль», Яндекс Музыка, VK Музыка, Spotify, локальные файлы и «Моя волна». Особенности платформы:
+
+- **Данные** хранятся по XDG-путям: настройки, входы и библиотека — `~/.config/tishora/tishora.json`, кэш — `~/.cache/tishora`, данные — `~/.local/share/tishora` (учитываются `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`).
+- **Обновления** ставятся только через pacman; страницы «Обновления» и «О приложении» в Linux-сборке говорят об этом и не пытаются скачать `Tishora.exe`.
+- **Discord Rich Presence** работает через Unix-сокет Discord (`$XDG_RUNTIME_DIR/discord-ipc-0…9`, запасной путь — `$TMPDIR`/`/tmp`).
+- **Файловые диалоги** (локальные треки, фон) открываются через `xdg-desktop-portal`; для GTK- и KDE-рабочих столов нужны бэкенды `xdg-desktop-portal-gtk` или `xdg-desktop-portal-kde`.
+- **Звук** идёт через ALSA (`alsa-lib`); при PipeWire или PulseAudio поставьте `pipewire-alsa` или `pulseaudio-alsa`.
+- **Шрифты** — системный DejaVu (`ttf-dejavu`) для текста и встроенный набор Material Icons для иконок.
+- **Зависимости пакета:** `alsa-lib`, `hicolor-icon-theme`, `libglvnd`, `libx11`, `libxcursor`, `libxi`, `libxkbcommon`, `libxkbcommon-x11`, `libxrandr`, `ttf-dejavu`, `wayland`, `xdg-utils`.
+
+Пересборка из PKGBUILD (нужны `base-devel`, `rust` и `pkgconf`; сборка занимает несколько минут и прогоняет тесты `cargo test` — 72 passed, 4 ignored):
+
+```bash
+mkdir -p ~/tishora-pkg && cd ~/tishora-pkg
+curl -LO https://github.com/qpepmep/Tishora/releases/download/v0.2.4/PKGBUILD
+makepkg -si          # скачает архив исходников, сверит sha256, соберёт и установит пакет
+```
+
+PKGBUILD закреплён за коммитом `8c75ac93fdf9185238e176b64186de8e52e05fb3` в `main` (в теге `v0.2.4` Linux-кода ещё нет). В `build()` отключены LTO и отдельный debug-пакет (`options=('!lto' '!debug')`): LTO из `makepkg.conf` ломает линковку `ring`. Готовый CI-файл для GitHub Actions лежит в [`packaging/ci/linux.yml`](packaging/ci/linux.yml) — его нужно скопировать в `.github/workflows/linux.yml` (для пуша файлов workflow токену gh нужен scope `workflow`).
 
 ## Интеграции
 
@@ -177,6 +204,12 @@ rust/                      нативное приложение Tishora.exe н�
   src/player.rs            воспроизведение (rodio) и кэш потоков
   src/store.rs             модель данных, tishora.json, миграция из WebView2
   src/theme.rs             девять тем оформления и Liquid Glass
+  src/discord.rs           Discord Rich Presence (Windows pipe и Linux Unix-сокет)
+packaging/
+  arch/PKGBUILD            PKGBUILD для Arch Linux (пакет tishora)
+  arch/tishora.desktop     ярлык приложения для меню (.desktop)
+  smoke-test.sh            smoke-тест окна под Xvfb (Linux)
+  ci/linux.yml             CI для GitHub Actions (Arch Linux), копируется в .github/workflows/
 assets/                    логотип и логотипы сервисов для приложения и README
 launcher.py                прошлая Python-оболочка (оставлена для истории и тестов)
 Tishora.spec                конфигурация PyInstaller прошлой сборки
@@ -186,7 +219,7 @@ tools/                     вспомогательные скрипты (ген
 screenshots/               скриншоты для README
 ```
 
-Приложение для Windows написано на Rust (egui/eframe), без внешних шрифтов и CDN.
+Приложения для Windows и Linux написаны на Rust (egui/eframe). Windows-сборка не использует внешние шрифты и CDN; Linux-сборка берёт системный DejaVu и встроенный Material Icons.
 
 ## Разработка
 
@@ -206,6 +239,25 @@ python launcher.py                     # старое окно WebView2
 python -X utf8 tools/test_updater.py   # юнит-тесты логики обновления (legacy launcher.py): версии, разбор релиза, sha256, подмена exe
 #    E2E-обновление Rust-версии проверяется вручную: выпуск v0.1.4 с локального mock API
 #    (TISHORA_UPDATE_API) и кнопка «Обновить до 0.1.4»
+```
+
+```bash
+# 3) Linux (Arch Linux): зависимости, проверки, сборка и smoke-тест под Xvfb
+sudo pacman -S --needed base-devel rust pkgconf alsa-lib hicolor-icon-theme \
+  libx11 libxcursor libxrandr libxi libxkbcommon libxkbcommon-x11 wayland \
+  libglvnd mesa ttf-dejavu xdg-utils desktop-file-utils \
+  xorg-server-xvfb xorg-xwininfo xkeyboard-config imagemagick
+cd rust
+cargo check --tests --locked            # 0 предупреждений
+cargo test --locked                     # 72 passed; 4 ignored
+cargo build --release --locked --bin Tishora
+bash ../packaging/smoke-test.sh target/release/Tishora ../dist/linux raw
+
+# 3a) Пакет Arch Linux из packaging/arch/PKGBUILD
+mkdir -p ../../dist/linux
+cd ../packaging/arch
+PKGDEST=../../dist/linux makepkg --cleanbuild --force   # dist/linux/tishora-0.2.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ../../dist/linux/tishora-0.2.4-1-x86_64.pkg.tar.zst
 ```
 
 `tools/uitest_webview.py` (legacy, для прошлой Python-оболочки) проверяет `Tishora.exe` через CDP (в том числе раздел «Обновления» в настройках, методы `update_*` в pywebview API, карточку Spotify с loopback Redirect URI и, при `TISHORA_SPOTIFY_AUTH_URL=test`, встроенное окно входа Spotify: успешный вход с обменом кода, импортом 227 треков и закрытием окна, а также отмену по закрытию окна):
@@ -234,7 +286,7 @@ git add -A; git commit -m "…"; git push
 gh release create v0.2.4 dist\Tishora.exe --latest --title "Tishora 0.2.4" --notes-file notes.md --target main
 ```
 
-Для Windows-обновлений к релизу прикладывается `Tishora.exe`; начиная с 0.2.1 к релизу дополнительно приложен `Tishora-android.apk` версии 0.2.0, чтобы ссылки сайта на `releases/latest` для Android продолжали работать.
+Для Windows-обновлений к релизу прикладывается `Tishora.exe`; начиная с 0.2.1 к релизу дополнительно приложен `Tishora-android.apk` версии 0.2.0, чтобы ссылки сайта на `releases/latest` для Android продолжали работать. Для Linux к релизу 0.2.4 приложены `tishora-0.2.4-1-x86_64.pkg.tar.zst`, `PKGBUILD` и `tishora-0.2.4-1-x86_64.pkg.tar.zst.sha256` (собираются `makepkg` в `packaging/arch`, вручную или шагами из `packaging/ci/linux.yml`).
 
 ## Лицензия и правовая информация
 
@@ -242,4 +294,4 @@ gh release create v0.2.4 dist\Tishora.exe --latest --title "Tishora 0.2.4" --not
 
 ---
 
-**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)) and an Android app ([Tishora-android.apk](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk)). Version 0.2.4 is the current Windows release: a native Rust app (egui/eframe, no WebView2, ~9 MB) with a reworked appearance — nine themes including strictly black-and-white Dark (default) and Light, dense panels or soft Liquid Glass for every theme, a “Change style” window in the title bar with glass tints and working Matte and Expressiveness sliders (monochrome themes stay colourless), a branded 3.4-second startup splash (fully opaque for 2.8 s, then a 0.6 s fade into the interface), reliable liked tracks (metadata stored in tishora.json, up to 600, and automatic recovery of older likes via the Yandex, VK and Spotify APIs), a frameless window, a calm minimalist interface, My Wave with background glow, VK Mix, a separate Spotify Wave, Spotify link playback without sign-in or Premium (30-second previews from public embed pages), lazy preview loading for signed-in Spotify, covers in search results, Discord Rich Presence with live status, built-in auto-updater and the new Tishora logo. Android is at 0.2.0 (Kotlin, Jetpack Compose, Media3). There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (optional built-in Client ID or your own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account or a user added to User Management). Earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the exe and [`android/`](android/) for the Android app; build with `.\build.ps1` (cargo build --release).
+**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)), an Arch Linux package ([tishora-0.2.4-1-x86_64.pkg.tar.zst](https://github.com/qpepmep/Tishora/releases/download/v0.2.4/tishora-0.2.4-1-x86_64.pkg.tar.zst)) and an Android app ([Tishora-android.apk](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk)). Version 0.2.4 is the current Windows and Linux release: a native Rust app (egui/eframe, no WebView2, ~9 MB) with a reworked appearance — nine themes including strictly black-and-white Dark (default) and Light, dense panels or soft Liquid Glass for every theme, a “Change style” window in the title bar with glass tints and working Matte and Expressiveness sliders (monochrome themes stay colourless), a branded 3.4-second startup splash (fully opaque for 2.8 s, then a 0.6 s fade into the interface), reliable liked tracks (metadata stored in tishora.json, up to 600, and automatic recovery of older likes via the Yandex, VK and Spotify APIs), a frameless window, a calm minimalist interface, My Wave with background glow, VK Mix, a separate Spotify Wave, Spotify link playback without sign-in or Premium (30-second previews from public embed pages), lazy preview loading for signed-in Spotify, covers in search results, Discord Rich Presence with live status, built-in auto-updater and the new Tishora logo. Android is at 0.2.0 (Kotlin, Jetpack Compose, Media3). There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (optional built-in Client ID or your own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account or a user added to User Management). Earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the Windows/Linux app and [`android/`](android/) for the Android app; build the exe with `.\build.ps1` (cargo build --release), and the Arch package with `makepkg` from [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) (install with `sudo pacman -U`; settings live in `~/.config/tishora/tishora.json`, and the Linux build has no built-in auto-updater — update via `sudo pacman -Syu`).

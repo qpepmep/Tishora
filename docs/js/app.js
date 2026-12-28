@@ -35,24 +35,31 @@
   var ICON_DL = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>';
   var ICON_CHEV = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   var ICON_WIN = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M3 5.6 10.4 4.5v7H3V5.6Zm8.4-1.2L21 3.1v8.4h-9.6V4.4ZM3 12.5h7.4v7L3 18.4v-5.9Zm8.4 0H21V21l-9.6-1.4v-7.1Z"/></svg>';
+  var ICON_ARCH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 2 2 20h4l2-4h8l2 4h4L12 2Zm0 7 2.2 4h-4.4L12 9Z"/></svg>';
   var ICON_ANDROID = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11a7 7 0 0 1 14 0v1H5v-1Z"/><path d="m7 5 1.8 2.4M17 5l-1.8 2.4"/><rect x="7" y="15" width="10" height="5" rx="1.6"/></svg>';
 
   function platformLabel(platform) {
     if (platform === 'windows') return 'Windows';
     if (platform === 'android') return 'Android';
+    if (platform === 'arch') return 'Arch Linux';
     return '';
   }
 
   function platformIcon(platform) {
     if (platform === 'windows') return ICON_WIN;
     if (platform === 'android') return ICON_ANDROID;
+    if (platform === 'arch') return ICON_ARCH;
     return '';
   }
 
   function platformSummary(assets) {
     var set = {};
     (assets || []).forEach(function (a) { if (a && a.platform) set[a.platform] = true; });
+    if (set.windows && set.android && set.arch) return 'Windows, Android и Arch Linux';
     if (set.windows && set.android) return 'Windows и Android';
+    if (set.arch && set.windows) return 'Windows и Arch Linux';
+    if (set.arch && set.android) return 'Android и Arch Linux';
+    if (set.arch) return 'Arch Linux';
     if (set.windows) return 'Windows';
     if (set.android) return 'Android';
     return '';

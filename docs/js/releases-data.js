@@ -3,9 +3,44 @@ window.TISHORA_RELEASES = {
   "schema": 1,
   "updated": "2026-12-28",
   "repo": "https://github.com/qpepmep/Tishora",
-  "latest": "0.2.2",
-  "latestTag": "v0.2.2",
+  "latest": "0.2.3",
+  "latestTag": "v0.2.3",
   "releases": [
+    {
+      "version": "0.2.3",
+      "label": "0.2.3",
+      "tag": "v0.2.3",
+      "name": "Tishora 0.2.3 — заставка при запуске и надёжные лайки",
+      "date": "2026-12-28",
+      "dateLabel": "28 декабря 2026",
+      "prerelease": false,
+      "summary": "Tishora получила фирменную заставку при запуске, а раздел «Мне нравится» снова показывает треки, отмеченные сердечком: метаданные лайков теперь сохраняются, а старые отметки догружаются через API сервисов. Android-версия остаётся на 0.2.0; APK 0.2.0 приложен к выпуску.",
+      "highlights": [
+        "Заставка при запуске: полноэкранная индиго-заставка в стиле Tishora — светящийся знак с орбитами, посимвольное появление слова «Tishora» фирменным шрифтом с бегущим бликом, линия индиго→мята, слоган «МУЗЫКА В ТВОЁМ СТИЛЕ», тонкая полоса загрузки и версия. 3,4 секунды: 2,8 секунды полностью непрозрачна, затем 0,6 секунды плавно растворяется в готовый интерфейс.",
+        "Собственный таймлайн: синхронизация и запросы к сервисам идут в фоне с первого кадра, но заставка не обрывается, даже если всё загрузилось раньше; кнопки свернуть, развернуть и закрыть, перетаскивание за шапку и разворот двойным кликом работают.",
+        "«Мне нравится» снова показывает треки: метаданные треков, отмеченных сердечком (а также игравших и поставленных в очередь), сохраняются в tishora.json — до 600 треков, без дублей и без повторов из библиотеки. Раньше хранился только id, и после перезапуска раздел мог оставаться пустым.",
+        "Восстановление старых лайков: отметки без метаданных догружаются через API Яндекс Музыки, VK Музыки и Spotify при синхронизации и при открытии «Мне нравится»; в разделе видны «Загружаем…», понятная ошибка и кнопка «Повторить».",
+        "Android: без изменений — версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску."
+      ],
+      "assets": [
+        {
+          "name": "Tishora.exe",
+          "platform": "windows",
+          "size": 9691648,
+          "sha256": "307cb176475366c8348fce0b9eca2a54fb2c6f11833d3bf620c01d670374302e",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+        },
+        {
+          "name": "Tishora-android.apk",
+          "platform": "android",
+          "size": 26775217,
+          "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+        }
+      ],
+      "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.3",
+      "latest": true
+    },
     {
       "version": "0.2.2",
       "label": "0.2.2",
@@ -31,18 +66,18 @@ window.TISHORA_RELEASES = {
           "platform": "windows",
           "size": 9626624,
           "sha256": "6f32fa84cc11e8640de8b7cf372ffda82fba40a0cf608e43b430c818537bb48d",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.2/Tishora.exe"
         },
         {
           "name": "Tishora-android.apk",
           "platform": "android",
           "size": 26775217,
           "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.2/Tishora-android.apk"
         }
       ],
       "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.2",
-      "latest": true
+      "latest": false
     },
     {
       "version": "0.2.1",

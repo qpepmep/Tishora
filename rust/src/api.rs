@@ -196,6 +196,21 @@ fn field(v: &Value, key: &str) -> String {
     v.get(key).map(sv).unwrap_or_default()
 }
 
+/// Нормализует список id треков: убирает префикс провайдера (`yandex:`,
+/// `vk:`, `spotify:`), пустые значения и дубли, сохраняя порядок.
+fn clean_track_ids(ids: &[String], prefix: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for id in ids {
+        let raw = id.trim();
+        let raw = raw.strip_prefix(prefix).unwrap_or(raw).trim();
+        if !raw.is_empty() && seen.insert(raw.to_string()) {
+            out.push(raw.to_string());
+        }
+    }
+    out
+}
+
 /// Жанр из ответа API: строка или первый непустой элемент массива.
 fn genre_value(v: Option<&Value>) -> Option<String> {
     match v? {
@@ -1394,6 +1409,45 @@ pub fn spotify_wave(cfg: &mut SpotifyCfg, seed_ids: &[String]) -> Result<Vec<Tra
     Ok(out)
 }
 
+/// Загружает метаданные треков Spotify по id через Web API (нужен вход).
+/// Используется для восстановления старых лайков, от которых остались только id.
+pub fn spotify_tracks_by_ids(cfg: &mut SpotifyCfg, ids: &[String]) -> Result<Vec<Track>, String> {
+    let clean = clean_track_ids(ids, "spotify:");
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<Track> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut first_err: Option<String> = None;
+    for batch in clean.chunks(50) {
+        let path = format!("/tracks?ids={}", urlencoding::encode(&batch.join(",")));
+        match spotify_get(cfg, &path) {
+            Ok(data) => {
+                if let Some(items) = data.get("tracks").and_then(Value::as_array) {
+                    for raw in items {
+                        if let Some(t) = map_spotify_track(raw) {
+                            if seen.insert(t.id.clone()) {
+                                out.push(t);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(spotify_friendly_error(&e));
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
 /// Вход Spotify (Authorization Code + PKCE): поднимает loopback-сервер, открывает браузер,
 /// ждёт код на `/__tishora/spotify/callback` и меняет его на токены.
 pub fn spotify_login(client_id: &str, stop: &std::sync::atomic::AtomicBool) -> Result<SpotifyCfg, String> {
@@ -1752,6 +1806,60 @@ pub fn sync_yandex(cfg: &mut YandexCfg) -> Result<Imported, String> {
         }
     }
     Ok(Imported { user: Some(user), tracks, playlists })
+}
+
+fn yandex_track_batch(ag: &ureq::Agent, cfg: &mut YandexCfg, ids: &[String]) -> Result<Vec<Track>, String> {
+    let path = format!("/tracks?trackIds={}", urlencoding::encode(&ids.join(",")));
+    let data = yandex_get(ag, cfg, &path)?;
+    Ok(data
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(map_yandex_track).collect())
+        .unwrap_or_default())
+}
+
+/// Загружает метаданные треков Яндекса по id (для восстановления старых
+/// лайков, у которых в хранилище остался только id).
+pub fn yandex_tracks_by_ids(cfg: &mut YandexCfg, ids: &[String]) -> Result<Vec<Track>, String> {
+    let clean = clean_track_ids(ids, "yandex:");
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ag = agent(20);
+    let mut out: Vec<Track> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut first_err: Option<String> = None;
+    let mut push = |list: Vec<Track>| {
+        for t in list {
+            if seen.insert(t.id.clone()) {
+                out.push(t);
+            }
+        }
+    };
+    for batch in clean.chunks(100) {
+        match yandex_track_batch(&ag, cfg, batch) {
+            Ok(list) => push(list),
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(yandex_friendly_error(&e));
+                }
+                // Один недоступный id может уронить весь пакет — пробуем по одному.
+                if batch.len() > 1 {
+                    for id in batch {
+                        if let Ok(list) = yandex_track_batch(&ag, cfg, std::slice::from_ref(id)) {
+                            push(list);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
 }
 
 /// Прямая ссылка на MP3: download-info → подписанный JSON → get-mp3. Возвращает (url, preview).
@@ -2588,6 +2696,60 @@ pub fn resolve_vk_stream(cfg: &VkCfg, track: &Track) -> Result<String, String> {
     url.ok_or_else(|| "VK не отдал ссылку на этот трек. Возможно, он доступен только в приложении VK Музыка.".to_string())
 }
 
+fn vk_track_batch(ag: &ureq::Agent, token: &str, ids: &[String]) -> Result<Vec<Track>, String> {
+    let params = vec![("audios", ids.join(","))];
+    let data = vk_api(ag, token, "audio.getById", &params)?;
+    Ok(vk_pick_items(&data).into_iter().filter_map(|raw| map_vk_track(&raw)).collect())
+}
+
+/// Загружает метаданные аудиозаписей VK по id вида `owner_audio` (для
+/// восстановления старых лайков, у которых в хранилище остался только id).
+pub fn vk_tracks_by_ids(cfg: &VkCfg, ids: &[String]) -> Result<Vec<Track>, String> {
+    let token = parse_vk_token(&cfg.token);
+    if token.is_empty() {
+        return Err("Укажите токен доступа VK".into());
+    }
+    let clean = clean_track_ids(ids, "vk:");
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ag = agent(20);
+    let mut out: Vec<Track> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut first_err: Option<String> = None;
+    let mut push = |list: Vec<Track>| {
+        for t in list {
+            if seen.insert(t.id.clone()) {
+                out.push(t);
+            }
+        }
+    };
+    for batch in clean.chunks(100) {
+        match vk_track_batch(&ag, &token, batch) {
+            Ok(list) => push(list),
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+                // Если пакет не принят (например, один id неверный) — пробуем по одному.
+                if batch.len() > 1 {
+                    for id in batch {
+                        if let Ok(list) = vk_track_batch(&ag, &token, std::slice::from_ref(id)) {
+                            push(list);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
 // ================================================================== ОБНОВЛЕНИЯ
 
 #[derive(Clone, Debug)]
@@ -2837,6 +2999,23 @@ mod spotify_tests {
         assert_eq!(spotify_effective_client_id("  my-id  "), "my-id");
         let builtin = super::SPOTIFY_DEFAULT_CLIENT_ID.trim();
         assert_eq!(spotify_effective_client_id(""), builtin);
+    }
+
+    #[test]
+    fn clean_track_ids_strips_prefix_skips_empty_and_duplicates() {
+        let ids = vec![
+            " yandex:1 ".to_string(),
+            "2".to_string(),
+            "yandex:1".to_string(),
+            "".to_string(),
+            "yandex:".to_string(),
+        ];
+        assert_eq!(super::clean_track_ids(&ids, "yandex:"), vec!["1".to_string(), "2".to_string()]);
+        let vk = vec!["vk:757720474_456239298".to_string(), "1_2".to_string()];
+        assert_eq!(
+            super::clean_track_ids(&vk, "vk:"),
+            vec!["757720474_456239298".to_string(), "1_2".to_string()]
+        );
     }
 
     #[test]

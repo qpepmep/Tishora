@@ -56,8 +56,21 @@ pub struct Rel {
     pub changes: &'static [&'static str],
 }
 
-/// История версий в новом порядке: текущая 0.2.2, прежние выпуски — 0.2.1, 0.2.0, 0.1.x и 0.0.x с припиской «бета».
+/// История версий в новом порядке: текущая 0.2.3, прежние выпуски — 0.2.2, 0.2.1, 0.2.0, 0.1.x и 0.0.x с припиской «бета».
 pub const CHANGELOG: &[Rel] = &[
+    Rel {
+        version: "0.2.3",
+        date: "28 декабря 2026",
+        title: "Заставка при запуске и надёжные лайки",
+        summary: "Tishora получила фирменную заставку при запуске, а раздел «Мне нравится» снова показывает треки, отмеченные сердечком: метаданные лайков теперь сохраняются, а старые отметки догружаются через API сервисов.",
+        changes: &[
+            "Заставка при запуске: полноэкранная индиго-заставка в стиле Tishora — светящийся фирменный знак, посимвольное появление слова «Tishora» фирменным шрифтом с бликом, линия индиго→мята, слоган «МУЗЫКА В ТВОЁМ СТИЛЕ», полоса загрузки и версия. Она идёт 3,4 секунды: 2,8 секунды полностью непрозрачна и 0,6 секунды плавно растворяется в готовый интерфейс.",
+            "Таймлайн заставки не зависит от скорости загрузки: синхронизация и запросы к сервисам стартуют в фоне с первого кадра, но заставка не обрывается, даже если всё уже загрузилось. Кнопки окна, перетаскивание и разворот двойным кликом работают, а основной интерфейс появляется под заставкой только в фазе растворения.",
+            "«Мне нравится» снова показывает треки: метаданные треков, отмеченных сердечком (а также игравших и поставленных в очередь), сохраняются в tishora.json — до 600 треков, без дублей и без повторов из библиотеки. Раньше хранился только id, и после перезапуска раздел мог оставаться пустым.",
+            "Восстановление старых лайков: отметки без метаданных догружаются через API Яндекс Музыки, VK Музыки и Spotify при синхронизации и при открытии «Мне нравится»; в разделе показываются «Загружаем…», понятная ошибка и кнопка «Повторить».",
+            "Android: без изменений — версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску.",
+        ],
+    },
     Rel {
         version: "0.2.2",
         date: "28 декабря 2026",
@@ -415,6 +428,8 @@ enum Msg {
     SpotifyLink(Result<Track, String>),
     UpdateChecked(Result<Option<api::UpdateInfo>, String>),
     UpdateDownloaded(Result<PathBuf, String>),
+    /// Метаданные старых лайков, от которых в хранилище остался только id.
+    LikedRecovered { result: Result<Vec<Track>, String>, cfg: Option<SyncCfg> },
 }
 
 struct YandexLoginUi {
@@ -498,6 +513,12 @@ pub struct TishoraApp {
     spotify_wave_exhausted: bool,
     /// Сколько подряд треков Spotify остались без превью — после нескольких пропусков останавливаемся.
     spotify_preview_fail_streak: u8,
+    /// id лайков, для которых в этом сеансе уже запрошены метаданные.
+    liked_recovery_tried: HashSet<String>,
+    /// Сколько фоновых запросов метаданных лайков ещё выполняется.
+    liked_recovery_pending: usize,
+    /// Последняя ошибка загрузки метаданных лайков (показывается в «Мне нравится»).
+    liked_recovery_error: Option<String>,
     vk_input: String,
     spotify_input: String,
     /// Ссылка на трек Spotify для превью без входа и Premium.
@@ -511,6 +532,10 @@ pub struct TishoraApp {
     next_update_check: Instant,
     toast: Option<(String, Instant)>,
     startup_done: bool,
+    /// Момент запуска приложения — по нему отсчитывается заставка.
+    launch_at: Instant,
+    /// Заставка начала растворяться: интерфейс уже рисуется под ней.
+    splash_revealed: bool,
     /// Время входа на главную — для плавного появления блоков.
     home_enter: Instant,
     /// Плавная смена темы: откуда, куда и когда начали.
@@ -599,6 +624,99 @@ fn enable_rounded_window(cc: &eframe::CreationContext<'_>) {
 fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+/// Мягкий «пружинный» выезд с небольшим перелётом — для появления знака на заставке.
+fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let c1 = 1.70158_f32;
+    let c3 = c1 + 1.0;
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+/// Длительность заставки при запуске и длина её растворения в интерфейс (секунды).
+/// Заставка идёт по собственному таймеру и не обрывается, даже если приложение уже
+/// загрузилось: анимация всегда проигрывается целиком.
+const SPLASH_TOTAL: f32 = 3.4;
+const SPLASH_FADE: f32 = 0.6;
+/// С какого момента заставка начинает растворяться и под ней проявляется интерфейс.
+const SPLASH_FADE_START: f32 = SPLASH_TOTAL - SPLASH_FADE;
+
+/// Множитель непрозрачности заставки: 1 — полный показ, 0 — заставка завершена.
+fn splash_envelope(t: f32) -> f32 {
+    1.0 - smoothstep01((t - SPLASH_FADE_START) / SPLASH_FADE)
+}
+
+/// Заполнение полосы загрузки на заставке: к началу растворения — 100%.
+fn splash_progress(t: f32) -> f32 {
+    let k = (t / SPLASH_FADE_START).clamp(0.0, 1.0);
+    // Мягкий старт и плавное окончание, без резкого рывка.
+    k * 0.5 + (k * k * (3.0 - 2.0 * k)) * 0.5
+}
+
+/// Радиальное свечение: меш-«звезда» из центра к прозрачному краю (без ступенек).
+fn radial_glow(p: &egui::Painter, center: Pos2, radius: f32, color: Color32, inner_a: f32, outer_a: f32) {
+    if radius <= 1.0 || (inner_a <= 0.002 && outer_a <= 0.002) {
+        return;
+    }
+    const SEG: usize = 44;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, alpha(color, inner_a));
+    for i in 0..SEG {
+        let ang = i as f32 / SEG as f32 * std::f32::consts::TAU;
+        mesh.colored_vertex(
+            pos2(center.x + radius * ang.cos(), center.y + radius * ang.sin()),
+            alpha(color, outer_a),
+        );
+    }
+    for i in 0..SEG as u32 {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % SEG as u32);
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Вертикальный градиент на весь прямоугольник (например, фон заставки).
+fn vgradient(p: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Ширина строки с разрядкой (egui не умеет letter-spacing — раскладываем по буквам).
+fn tracked_width(p: &egui::Painter, text: &str, font: &FontId, tracking: f32) -> f32 {
+    let mut w = 0.0;
+    for ch in text.chars() {
+        let g = p.layout_no_wrap(ch.to_string(), font.clone(), Color32::WHITE);
+        w += g.size().x + tracking;
+    }
+    (w - tracking).max(0.0)
+}
+
+/// Рисует строку по буквам с разрядкой и выравниванием по центру по вертикали.
+fn draw_tracked(
+    p: &egui::Painter,
+    x: f32,
+    center_y: f32,
+    text: &str,
+    font: &FontId,
+    tracking: f32,
+    color: Color32,
+) {
+    let mut cx = x;
+    for ch in text.chars() {
+        let g = p.layout_no_wrap(ch.to_string(), font.clone(), color);
+        let w = g.size().x;
+        let h = g.size().y;
+        if ch != ' ' {
+            p.galley(pos2(cx, center_y - h * 0.5), g, color);
+        }
+        cx += w + tracking;
+    }
 }
 
 /// Прогресс импульса кнопки: 0 в момент нажатия → 1 через 0.45 с.
@@ -1116,6 +1234,9 @@ impl TishoraApp {
             spotify_advanced_open,
             spotify_wave_exhausted: false,
             spotify_preview_fail_streak: 0,
+            liked_recovery_tried: HashSet::new(),
+            liked_recovery_pending: 0,
+            liked_recovery_error: None,
             vk_input: String::new(),
             spotify_input,
             spotify_link_input: String::new(),
@@ -1128,6 +1249,8 @@ impl TishoraApp {
             next_update_check: Instant::now() + Duration::from_secs(2),
             toast: None,
             startup_done: false,
+            launch_at: Instant::now(),
+            splash_revealed: false,
             home_enter: Instant::now(),
             theme_target,
             theme_from: pal,
@@ -1787,6 +1910,9 @@ impl TishoraApp {
                         self.set_sync_error(provider, &e);
                     }
                 }
+                // Синхронизация обновила библиотеку и токены — можно догрузить
+                // старые лайки, от которых сохранился только id.
+                self.recover_missing_likes();
             }
             Msg::Search { query, provider: p, result: res, cfg } => {
                 // Во время поиска Spotify мог обновить access/refresh-токен — сохраняем его,
@@ -2297,6 +2423,48 @@ impl TishoraApp {
                     Err(e) => self.update.download_error = Some(e),
                 }
             }
+            Msg::LikedRecovered { result, cfg } => {
+                self.liked_recovery_pending = self.liked_recovery_pending.saturating_sub(1);
+                match cfg {
+                    Some(SyncCfg::Yandex(c)) => {
+                        // Запрос мог обновить токен Яндекса — забираем только изменившиеся поля.
+                        let cur = &mut self.store.providers.yandex;
+                        if c.token != cur.token || c.refresh_token != cur.refresh_token || c.expires_at != cur.expires_at {
+                            cur.token = c.token;
+                            cur.refresh_token = c.refresh_token;
+                            cur.expires_at = c.expires_at;
+                            self.store.save();
+                        }
+                    }
+                    Some(SyncCfg::Spotify(c)) => {
+                        let cur = &mut self.store.providers.spotify;
+                        if c.access_token != cur.access_token || c.refresh_token != cur.refresh_token || c.expires_at != cur.expires_at {
+                            cur.access_token = c.access_token;
+                            cur.refresh_token = c.refresh_token;
+                            cur.expires_at = c.expires_at;
+                            self.store.save();
+                        }
+                    }
+                    None => {}
+                }
+                match result {
+                    Ok(tracks) => {
+                        let still_liked: Vec<Track> = tracks
+                            .into_iter()
+                            .filter(|t| self.store.is_liked(&t.id))
+                            .collect();
+                        if !still_liked.is_empty() {
+                            self.store.remember_tracks(&still_liked);
+                            self.store.save();
+                        }
+                    }
+                    Err(e) => {
+                        if self.liked_recovery_error.is_none() {
+                            self.liked_recovery_error = Some(e);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2400,6 +2568,7 @@ impl TishoraApp {
                 self.rotor_seen.contains(&t.id) || self.vk_mix_seen.contains(&t.id)
             });
         self.queue_index = index;
+        self.store.remember_tracks(tracks);
         self.store.state.queue_ids = self.queue.clone();
         self.store.save();
         if self.wave_queue_active && index + 2 >= self.queue.len() {
@@ -2427,6 +2596,9 @@ impl TishoraApp {
         for t in self.store.spotify_links.iter_mut() {
             apply(t);
         }
+        for t in self.store.extras.iter_mut() {
+            apply(t);
+        }
         if let Some(list) = self.remote_wave.get_mut("spotify") {
             for t in list.iter_mut() {
                 apply(t);
@@ -2439,6 +2611,8 @@ impl TishoraApp {
             self.toast("Трек больше недоступен. Повторите поиск или синхронизируйте сервис.");
             return;
         };
+        // Треки из поиска/волны сохраняем, чтобы очередь и история пережили перезапуск.
+        self.store.remember_tracks(std::slice::from_ref(&track));
         self.audio.send(AudioCmd::Stop);
         self.current_id = Some(id.clone());
         self.pending_play = Some(id.clone());
@@ -2584,7 +2758,16 @@ impl TishoraApp {
     }
 
     fn toggle_like(&mut self, id: &str) {
+        let track = self.find_track(id);
         let liked = self.store.toggle_liked(id);
+        // Лайк хранит только id, поэтому метаданные трека вне библиотеки
+        // (поиск, волна, рекомендации) сохраняем в extras — иначе трек
+        // не находился в «Мне нравится» и терялся после перезапуска.
+        if liked {
+            if let Some(t) = track {
+                self.store.remember_tracks(std::slice::from_ref(&t));
+            }
+        }
         if self.rotor_seen.contains(id) {
             if let Some(track) = self.find_track(id) {
                 self.rotor_feedback(
@@ -2597,6 +2780,94 @@ impl TishoraApp {
         self.wave = None;
         self.store.save();
         self.toast(if liked { "Добавлено в «Мне нравится»" } else { "Убрано из «Мне нравится»" });
+    }
+
+    /// Догружает метаданные лайков, от которых в хранилище остался только id
+    /// (лайки из поиска/волны, сделанные до появления `extras`). Запросы идут
+    /// в фоне; повторно одни и те же id не запрашиваются.
+    fn recover_missing_likes(&mut self) {
+        if self.liked_recovery_pending > 0 {
+            return;
+        }
+        let missing: Vec<String> = self
+            .store
+            .state
+            .liked
+            .iter()
+            .filter(|id| self.store.find_track(id).is_none() && !self.liked_recovery_tried.contains(*id))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut yandex_ids: Vec<String> = Vec::new();
+        let mut vk_ids: Vec<String> = Vec::new();
+        let mut spotify_ids: Vec<String> = Vec::new();
+        for id in &missing {
+            if id.starts_with("yandex:") {
+                yandex_ids.push(id.clone());
+            } else if id.starts_with("vk:") {
+                vk_ids.push(id.clone());
+            } else if id.starts_with("spotify:") {
+                spotify_ids.push(id.clone());
+            }
+        }
+        // id помечаем запрошенными только у подключённых сервисов: если сервис
+        // подключат позже, недостающие лайки догрузятся автоматически.
+        self.liked_recovery_error = None;
+
+        if !yandex_ids.is_empty() && self.has_service("yandex") {
+            for id in &yandex_ids {
+                self.liked_recovery_tried.insert(id.clone());
+            }
+            let tx = self.tx.clone();
+            let mut cfg = self.store.providers.yandex.clone();
+            self.liked_recovery_pending += 1;
+            thread::spawn(move || {
+                let result = api::yandex_tracks_by_ids(&mut cfg, &yandex_ids);
+                let _ = tx.send(Msg::LikedRecovered { result, cfg: Some(SyncCfg::Yandex(cfg)) });
+            });
+        }
+        if !vk_ids.is_empty() && self.has_service("vk") {
+            for id in &vk_ids {
+                self.liked_recovery_tried.insert(id.clone());
+            }
+            let tx = self.tx.clone();
+            let cfg = self.store.providers.vk.clone();
+            self.liked_recovery_pending += 1;
+            thread::spawn(move || {
+                let result = api::vk_tracks_by_ids(&cfg, &vk_ids);
+                let _ = tx.send(Msg::LikedRecovered { result, cfg: None });
+            });
+        }
+        if !spotify_ids.is_empty() {
+            for id in &spotify_ids {
+                self.liked_recovery_tried.insert(id.clone());
+            }
+            let tx = self.tx.clone();
+            self.liked_recovery_pending += 1;
+            if self.has_service("spotify") {
+                let mut cfg = self.store.providers.spotify.clone();
+                thread::spawn(move || {
+                    let result = api::spotify_tracks_by_ids(&mut cfg, &spotify_ids);
+                    let _ = tx.send(Msg::LikedRecovered { result, cfg: Some(SyncCfg::Spotify(cfg)) });
+                });
+            } else {
+                // Без входа в Spotify метаданные доступны через публичную embed-страницу.
+                thread::spawn(move || {
+                    let tracks: Vec<Track> = spotify_ids
+                        .iter()
+                        .filter_map(|id| api::spotify_embed_track(id).ok())
+                        .collect();
+                    let result = if tracks.is_empty() {
+                        Err("Spotify не вернул данные отмеченных треков.".to_string())
+                    } else {
+                        Ok(tracks)
+                    };
+                    let _ = tx.send(Msg::LikedRecovered { result, cfg: None });
+                });
+            }
+        }
     }
 
     fn add_local_files(&mut self) {
@@ -4686,6 +4957,7 @@ impl TishoraApp {
             .chain(self.store.providers.spotify_lib.tracks.iter())
             .chain(self.store.spotify_links.iter())
             .chain(self.store.local.iter())
+            .chain(self.store.extras.iter())
         {
             for part in [
                 track.id.as_str(),
@@ -6360,7 +6632,11 @@ impl TishoraApp {
 
     fn view_liked(&mut self, ui: &mut Ui) {
         let pal = self.pal;
+        // Старые лайки из поиска/волны могли сохраниться только как id — догружаем метаданные.
+        self.recover_missing_likes();
         let tracks = self.store.liked_tracks();
+        let liked_total = self.store.state.liked.len();
+        let missing = liked_total.saturating_sub(tracks.len());
         let mut play_all = false;
         page_head(ui, &pal, "Мне нравится", "Любимые треки", "Треки, которые вы отметили сердечком");
         self.library_tabs(ui, 1);
@@ -6373,9 +6649,45 @@ impl TishoraApp {
         });
         ui.add_space(14.0);
         if tracks.is_empty() {
-            self.empty_note(ui, "Пока ничего не отмечено. Нажмите на сердечко рядом с треком — он появится здесь.");
+            if liked_total == 0 {
+                self.empty_note(ui, "Пока ничего не отмечено. Нажмите на сердечко рядом с треком — он появится здесь.");
+            } else if self.liked_recovery_pending > 0 {
+                self.empty_note(ui, "Загружаем отмеченные треки…");
+            } else if let Some(err) = self.liked_recovery_error.clone() {
+                self.empty_note(ui, &format!("Не удалось загрузить отмеченные треки: {}", err));
+                ui.add_space(10.0);
+                if inline_btn(ui, &pal, Id::new("liked-retry"), "Повторить", None, BK::Glass, true) {
+                    self.liked_recovery_tried.clear();
+                    self.liked_recovery_error = None;
+                    self.recover_missing_likes();
+                }
+            } else {
+                self.empty_note(ui, "Отмеченные треки не найдены: возможно, они удалены в сервисе или сервис не подключён.");
+            }
         } else {
             self.track_list(ui, &tracks, "liked");
+            if missing > 0 {
+                ui.add_space(10.0);
+                if self.liked_recovery_pending > 0 {
+                    self.muted_line(ui, "Загружаем ещё отмеченные треки…");
+                } else if let Some(err) = self.liked_recovery_error.clone() {
+                    self.muted_line(ui, &format!("Не удалось загрузить ещё {}: {}", tracks_word(missing), err));
+                    ui.add_space(8.0);
+                    if inline_btn(ui, &pal, Id::new("liked-retry"), "Повторить", None, BK::Glass, true) {
+                        self.liked_recovery_tried.clear();
+                        self.liked_recovery_error = None;
+                        self.recover_missing_likes();
+                    }
+                } else {
+                    self.muted_line(
+                        ui,
+                        &format!(
+                            "Недоступно отмеченных треков: {}. Возможно, они удалены в сервисе или сервис не подключён.",
+                            missing
+                        ),
+                    );
+                }
+            }
         }
         if play_all {
             let list = tracks.clone();
@@ -8312,101 +8624,400 @@ impl TishoraApp {
     }
 }
 
-impl eframe::App for TishoraApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Плавная смена палитры: все тона интерфейса перетекают за ~0.4 с.
-        let target = palette_for_state(&self.store.state);
-        let target_key = palette_key(&self.store.state);
-        if self.theme_target != target_key {
-            self.theme_target = target_key;
-            self.theme_from = self.pal;
-            self.theme_start = Some(Instant::now());
+impl TishoraApp {
+    /// Полноэкранная заставка при запуске: знак Tishora, слово-логотип с бегущим
+    /// бликом, слоган и тонкая полоса загрузки. Рисуется поверх всего окна и
+    /// растворяется в интерфейс только по собственному таймеру.
+    fn splash_overlay(&mut self, ctx: &egui::Context, t: f32, mul: f32) {
+        let screen = ctx.screen_rect();
+        if screen.width() < 2.0 || screen.height() < 2.0 || mul <= 0.001 {
+            return;
         }
-        self.pal = match self.theme_start {
-            Some(t) => {
-                let k = (t.elapsed().as_secs_f32() / 0.38).clamp(0.0, 1.0);
-                if k >= 1.0 {
-                    self.theme_start = None;
-                    target
-                } else {
-                    Palette::lerp(&self.theme_from, &target, ease_out_cubic(k))
+        let mut drag_started = false;
+        let mut toggle_max = false;
+        let mut win_action: Option<u8> = None;
+        egui::Area::new(Id::new("tishora-splash"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .interactable(true)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                if resp.drag_started() {
+                    drag_started = true;
                 }
-            }
-            None => target,
-        };
-        self.drain_messages(ctx);
-        self.poll_audio();
-        self.sync_discord();
-        self.sync_bg_image(ctx);
-        self.apply_style(ctx);
-        if let Some(tex) = self.bg_tex.clone() {
-            self.paint_bg(ctx, &tex);
-        } else if self.store.state.liquid_glass {
-            glass_backdrop(ctx, &self.pal);
-        }
-
-        if !self.startup_done {
-            self.startup_done = true;
-            for p in PROV_IDS {
-                if self.has_service(p) {
-                    self.start_sync(p);
-                    self.start_wave_fetch(p);
+                if resp.double_clicked() {
+                    toggle_max = true;
                 }
-            }
-        }
-        if Instant::now() >= self.next_update_check {
-            self.check_update_async(false);
-        }
+                let p = ui.painter().clone();
+                self.paint_splash(&p, rect, t, mul);
 
-        // Ctrl+K — фокус в строку поиска
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
-            self.now_playing = false;
-            self.queue_open = false;
-            if self.view != View::Search {
-                self.go(View::Search);
-            }
-            ctx.memory_mut(|m| m.request_focus(Id::new("top-search")));
-        }
-        if self.now_playing && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.close_now_playing(ctx);
-        }
-
-        if self.query.trim() != self.last_query {
-            self.last_query = self.query.trim().to_string();
-            self.search_pending = Some(Instant::now());
-            if self.last_query.chars().count() < 2 {
-                self.search = SearchUi::default();
-            }
-        }
-        if let Some(t) = self.search_pending {
-            if t.elapsed() > Duration::from_millis(450) {
-                self.search_pending = None;
-                if self.last_query.chars().count() >= 2 {
-                    self.start_search(self.last_query.clone());
+                // Кнопки окна на время заставки — такие же, как в шапке приложения.
+                let btn_a = smoothstep01((t - 0.35) / 0.5);
+                if btn_a > 0.01 {
+                    let bw = 42.0;
+                    let bh = 30.0;
+                    let by = rect.top() + 6.0;
+                    for (i, kind) in ["min", "max", "close"].iter().enumerate() {
+                        let bx = rect.right() - 8.0 - bw * (3.0 - i as f32);
+                        let r = Rect::from_min_max(pos2(bx, by), pos2(bx + bw, by + bh));
+                        let rr = ui.interact(r, Id::new(("splash-win", i)), Sense::click());
+                        let hov = rr.hovered();
+                        if hov {
+                            p.rect_filled(
+                                r,
+                                CornerRadius::same(8),
+                                if *kind == "close" {
+                                    alpha(Color32::from_rgb(0xd6, 0x3a, 0x45), 0.92 * mul)
+                                } else {
+                                    alpha(Color32::WHITE, 0.10 * btn_a * mul)
+                                },
+                            );
+                        }
+                        let col = if hov && *kind == "close" {
+                            alpha(Color32::WHITE, mul)
+                        } else {
+                            alpha(
+                                Color32::from_rgb(0xdf, 0xe4, 0xff),
+                                (if hov { 0.95 } else { 0.55 }) * btn_a * mul,
+                            )
+                        };
+                        let c = r.center();
+                        match *kind {
+                            "min" => {
+                                p.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], Stroke::new(1.3_f32, col));
+                            }
+                            "max" => {
+                                p.rect(
+                                    Rect::from_center_size(c, vec2(9.0, 9.0)),
+                                    CornerRadius::same(1),
+                                    Color32::TRANSPARENT,
+                                    Stroke::new(1.3_f32, col),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            _ => {
+                                p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], Stroke::new(1.3_f32, col));
+                                p.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], Stroke::new(1.3_f32, col));
+                            }
+                        }
+                        if rr.clicked() {
+                            win_action = Some(i as u8);
+                        }
+                        if hov {
+                            ctx.set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                    }
                 }
-            }
-        }
-
-        if !ctx.wants_keyboard_input() {
-            let (space, left, right) = ctx.input(|i| {
-                (i.key_pressed(Key::Space), i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight))
             });
-            if space {
-                self.toggle_play();
-            }
-            if left && self.current_id.is_some() {
-                self.audio.send(AudioCmd::Seek((self.play.pos - 5.0).max(0.0)));
-            }
-            if right && self.current_id.is_some() {
-                self.audio.send(AudioCmd::Seek(self.play.pos + 5.0));
-            }
+        if drag_started {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        if let Some((_, t)) = &self.toast {
-            if t.elapsed() > Duration::from_millis(4600) {
-                self.toast = None;
+        if toggle_max {
+            let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));
+        }
+        match win_action {
+            Some(0) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+            Some(1) => {
+                let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!max));
+            }
+            Some(2) => {
+                self.store.save();
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            _ => {}
+        }
+    }
+
+    /// Отрисовка заставки: фон, свечение, знак, слово-логотип, слоган и полоса загрузки.
+    /// `t` — секунды от запуска, `mul` — общая прозрачность (для растворения).
+    fn paint_splash(&self, p: &egui::Painter, rect: Rect, t: f32, mul: f32) {
+        let w = rect.width();
+        let h = rect.height();
+        let cx = rect.center().x;
+        let cy = rect.center().y;
+        let min_dim = w.min(h);
+        let m = |c: Color32, a: f32| alpha(c, a.clamp(0.0, 1.0) * mul);
+
+        // --- фон: почти чёрный с глубоким индиго, проявляется из темноты
+        let bg_in = smoothstep01(t / 0.5);
+        p.rect_filled(rect, CornerRadius::ZERO, m(Color32::from_rgb(5, 6, 12), 1.0));
+        vgradient(
+            p,
+            rect,
+            m(Color32::from_rgb(8, 10, 22), bg_in),
+            m(Color32::from_rgb(15, 19, 42), bg_in),
+        );
+
+        // Мягкие цветные пятна: индиго за знаком, синий и сиреневый по краям.
+        let glow_in = smoothstep01((t - 0.05) / 0.9);
+        let breathe = 0.86 + 0.14 * (t * 1.7).sin();
+        radial_glow(
+            p,
+            pos2(cx, cy - h * 0.03),
+            min_dim * 0.72,
+            Color32::from_rgb(0x5d, 0x6b, 0xf2),
+            0.30 * glow_in * breathe * mul,
+            0.0,
+        );
+        radial_glow(
+            p,
+            pos2(
+                cx + w * 0.24 + (t * 0.5).sin() * 26.0,
+                cy + h * 0.20 + (t * 0.4).cos() * 18.0,
+            ),
+            min_dim * 0.48,
+            Color32::from_rgb(0x2f, 0x8f, 0xd0),
+            0.13 * glow_in * mul,
+            0.0,
+        );
+        radial_glow(
+            p,
+            pos2(
+                cx - w * 0.23 + (t * 0.42).cos() * 24.0,
+                cy - h * 0.17 + (t * 0.5).sin() * 16.0,
+            ),
+            min_dim * 0.44,
+            Color32::from_rgb(0x9a, 0x6b, 0xe6),
+            0.11 * glow_in * mul,
+            0.0,
+        );
+
+        // Медленно всплывающие искры — как пылинки в луче света.
+        let dust_in = smoothstep01((t - 0.25) / 0.8);
+        if dust_in > 0.01 {
+            for i in 0..26 {
+                let fi = i as f32;
+                let fx = (fi * 0.6180339 + 0.17).fract();
+                let fs = (fi * 0.7548776 + 0.31).fract();
+                let travel = h + 60.0;
+                let x = rect.left() + fx * w + (t * 0.25 + fi).sin() * 14.0;
+                let y = rect.bottom() + 30.0 - ((fs * travel + t * (5.0 + 9.0 * fs)) % travel);
+                let tw = 0.35 + 0.65 * (0.5 + 0.5 * (t * (1.1 + fs * 1.8) + fi * 1.7).sin());
+                let col = if i % 3 == 0 {
+                    Color32::from_rgb(0x9a, 0xd1, 0xc3)
+                } else {
+                    Color32::from_rgb(0xcf, 0xd6, 0xff)
+                };
+                p.circle_filled(pos2(x, y), 0.9 + 1.2 * fs, m(col, 0.30 * tw * dust_in));
             }
         }
 
+        // Лёгкая виньетка по краям — взгляд собирается в центре.
+        radial_glow(p, rect.center(), w.max(h) * 0.74, Color32::BLACK, 0.0, 0.40 * bg_in * mul);
+
+        // --- композиция: знак, слово-логотип и слоган по центру окна
+        let logo_s = (h * 0.20).min(w * 0.24).clamp(84.0, 176.0);
+        let word_fs = (h * 0.102).min(w * 0.11).clamp(38.0, 86.0);
+        let word_font = f_bold(word_fs);
+        let word_h = p
+            .layout_no_wrap("Tishora".to_string(), word_font.clone(), Color32::WHITE)
+            .size()
+            .y;
+        let tag_fs = (word_fs * 0.18).clamp(11.5, 16.0);
+        let tag_font = f_sb(tag_fs);
+        let tag_tracking = tag_fs * 0.34;
+        let tagline = "МУЗЫКА В ТВОЁМ СТИЛЕ";
+        let tag_w = tracked_width(p, tagline, &tag_font, tag_tracking);
+        let tag_h = tag_fs * 1.45;
+        let gap1 = logo_s * 0.11;
+        let gap2 = (word_fs * 0.42).clamp(24.0, 44.0);
+        let block_h = logo_s + gap1 + word_h + gap2 + tag_h;
+        let top = cy - block_h * 0.5 - h * 0.012;
+        let logo_center = pos2(cx, top + logo_s * 0.5);
+        let word_top = top + logo_s + gap1;
+        let tag_center_y = word_top + word_h + gap2 + tag_h * 0.5;
+
+        // Орбиты вокруг знака — отсылка к дугам в логотипе.
+        let orbit_in = smoothstep01(((t - 0.28) / 0.65).clamp(0.0, 1.0));
+        if orbit_in > 0.01 {
+            let a1 = orbit_in * 0.50 * (0.80 + 0.20 * (t * 1.3).sin());
+            let a2 = orbit_in * 0.34;
+            stroke_arc(
+                p,
+                logo_center,
+                logo_s * 0.80,
+                -2.2 + t * 0.85,
+                1.75,
+                Stroke::new(1.6_f32, m(Color32::from_rgb(0x7d, 0x8b, 0xff), a1)),
+            );
+            stroke_arc(
+                p,
+                logo_center,
+                logo_s * 0.97,
+                1.1 - t * 0.62,
+                1.15,
+                Stroke::new(1.2_f32, m(Color32::from_rgb(0x9a, 0xd1, 0xc3), a2)),
+            );
+            stroke_arc(
+                p,
+                logo_center,
+                logo_s * 0.97,
+                3.3 - t * 0.62,
+                0.65,
+                Stroke::new(1.2_f32, m(Color32::from_rgb(0x9a, 0xd1, 0xc3), a2 * 0.55)),
+            );
+        }
+
+        // Расходящееся кольцо-импульс в момент появления знака.
+        let ring_k = ((t - 0.42) / 0.8).clamp(0.0, 1.0);
+        if ring_k > 0.0 && ring_k < 1.0 {
+            let rr = logo_s * (0.48 + 0.62 * ease_out_cubic(ring_k));
+            let ra = (1.0 - ring_k).powi(2) * 0.42;
+            p.circle_stroke(
+                logo_center,
+                rr,
+                Stroke::new(1.5_f32, m(Color32::from_rgb(0x8e, 0x9b, 0xff), ra)),
+            );
+        }
+
+        let logo_in = ((t - 0.12) / 0.72).clamp(0.0, 1.0);
+        let logo_k = ease_out_back(logo_in);
+        let logo_a = smoothstep01(((t - 0.10) / 0.42).clamp(0.0, 1.0));
+        radial_glow(
+            p,
+            logo_center,
+            logo_s * 1.15,
+            Color32::from_rgb(0x7a, 0x88, 0xff),
+            0.30 * logo_a * mul,
+            0.0,
+        );
+        if logo_a > 0.005 {
+            let ls = logo_s * (0.58 + 0.42 * logo_k).max(0.01);
+            draw_logo(
+                p,
+                &self.logo_mark,
+                Rect::from_center_size(logo_center, vec2(ls, ls)),
+                m(Color32::from_rgb(0xf3, 0xf5, 0xff), logo_a),
+            );
+        }
+
+        // --- слово-логотип: буквы всплывают по очереди, затем по слову проходит блик
+        let letters: Vec<char> = "Tishora".chars().collect();
+        let tracking = word_fs * 0.028;
+        let widths: Vec<f32> = letters
+            .iter()
+            .map(|ch| {
+                p.layout_no_wrap(ch.to_string(), word_font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .collect();
+        let total_w: f32 =
+            widths.iter().sum::<f32>() + tracking * (letters.len().saturating_sub(1)) as f32;
+        let mut lx = cx - total_w * 0.5;
+        let shimmer_k = ((t - 1.38) / 0.85).clamp(0.0, 1.0);
+        let shimmer_x =
+            cx - total_w * 0.5 - word_fs * 1.6 + (total_w + word_fs * 3.2) * shimmer_k;
+        for (i, ch) in letters.iter().enumerate() {
+            let gw = widths[i];
+            let delay = 0.56 + i as f32 * 0.075;
+            let k = ease_out_cubic(((t - delay) / 0.46).clamp(0.0, 1.0));
+            let a_l = smoothstep01(((t - delay) / 0.36).clamp(0.0, 1.0));
+            if a_l > 0.005 {
+                let dy = (1.0 - k) * word_fs * 0.26;
+                let base = mix(
+                    Color32::from_rgb(0xf2, 0xf4, 0xff),
+                    Color32::from_rgb(0xc4, 0xcd, 0xff),
+                    (i as f32 / 6.0) * 0.45,
+                );
+                let d = (lx + gw * 0.5 - shimmer_x) / (word_fs * 0.62);
+                let sh = (-d * d).exp();
+                let col = mix(base, Color32::WHITE, (sh * 0.95).clamp(0.0, 1.0));
+                let gal = p.layout_no_wrap(ch.to_string(), word_font.clone(), m(col, a_l));
+                p.galley(pos2(lx, word_top + (word_h - gal.size().y) * 0.5 + dy), gal, col);
+            }
+            lx += gw + tracking;
+        }
+
+        // Тонкая линия под словом: расходится от центра, перетекая из индиго в мяту.
+        let line_k = ease_out_cubic(((t - 1.02) / 0.55).clamp(0.0, 1.0));
+        if line_k > 0.01 {
+            let lw = word_fs * 1.5 * line_k;
+            let ly = word_top + word_h + gap2 * 0.28;
+            let lr = Rect::from_center_size(pos2(cx, ly), vec2(lw, 2.2));
+            let cols = [
+                Color32::from_rgb(0x6c, 0x7c, 0xf0),
+                Color32::from_rgb(0x7d, 0x8b, 0xff),
+                Color32::from_rgb(0x9a, 0xd1, 0xc3),
+                Color32::from_rgb(0x9a, 0xd1, 0xc3),
+            ];
+            let alphas = [0.0, 0.95, 0.95, 0.0];
+            let mut mesh = egui::Mesh::default();
+            for i in 0..4 {
+                let x = lr.left() + lr.width() * (i as f32 / 3.0);
+                let col = m(cols[i], alphas[i]);
+                mesh.colored_vertex(pos2(x, lr.top()), col);
+                mesh.colored_vertex(pos2(x, lr.bottom()), col);
+            }
+            for i in 0..3u32 {
+                let a = i * 2;
+                let b = a + 1;
+                let c = a + 2;
+                let d = a + 3;
+                mesh.add_triangle(a, b, c);
+                mesh.add_triangle(b, d, c);
+            }
+            p.add(egui::Shape::mesh(mesh));
+        }
+
+        // Слоган с разрядкой: мягко въезжает снизу после появления слова.
+        let tag_k = ease_out_cubic(((t - 1.12) / 0.55).clamp(0.0, 1.0));
+        let tag_a = smoothstep01(((t - 1.12) / 0.5).clamp(0.0, 1.0));
+        if tag_a > 0.01 {
+            let dy = (1.0 - tag_k) * 10.0;
+            draw_tracked(
+                p,
+                cx - tag_w * 0.5,
+                tag_center_y + dy,
+                tagline,
+                &tag_font,
+                tag_tracking,
+                m(Color32::from_rgb(0x9d, 0xa6, 0xc9), tag_a * 0.92),
+            );
+        }
+
+        // --- полоса загрузки внизу: заполняется ровно к началу растворения
+        let bar_in = smoothstep01(((t - 0.45) / 0.5).clamp(0.0, 1.0));
+        if bar_in > 0.01 {
+            let bar_w = (w * 0.20).clamp(190.0, 300.0);
+            let bar_h = 3.0;
+            let bar_y = rect.bottom() - (h * 0.095).clamp(44.0, 74.0);
+            let track = Rect::from_center_size(pos2(cx, bar_y), vec2(bar_w, bar_h));
+            p.rect_filled(track, CornerRadius::same(2), m(Color32::WHITE, 0.08 * bar_in));
+            let prog = splash_progress(t);
+            let fill_w = bar_w * prog;
+            if fill_w > 0.5 {
+                let fill_col = mix(
+                    Color32::from_rgb(0x6c, 0x7c, 0xf0),
+                    Color32::from_rgb(0x9a, 0xd1, 0xc3),
+                    prog,
+                );
+                let fill =
+                    Rect::from_min_size(pos2(track.left(), bar_y - bar_h * 0.5), vec2(fill_w, bar_h));
+                p.rect_filled(fill, CornerRadius::same(2), m(fill_col, 0.96 * bar_in));
+                let head = pos2(track.left() + fill_w, bar_y);
+                radial_glow(p, head, 17.0, fill_col, 0.55 * bar_in * mul, 0.0);
+                p.circle_filled(head, 2.6, m(Color32::WHITE, 0.92 * bar_in));
+            }
+        }
+
+        // Версия в углу — мелкая подпись, как в шапке окна.
+        let ver_a = smoothstep01(((t - 0.8) / 0.6).clamp(0.0, 1.0));
+        if ver_a > 0.01 {
+            p.text(
+                pos2(rect.right() - 22.0, rect.bottom() - 18.0),
+                Align2::RIGHT_BOTTOM,
+                format!("v{}", APP_VERSION),
+                f_rg(11.5),
+                m(Color32::from_rgb(0xc8, 0xcf, 0xff), 0.32 * ver_a),
+            );
+        }
+    }
+
+    /// Основной интерфейс приложения: шапка, панели, экран и всплывающие окна.
+    fn main_ui(&mut self, ctx: &egui::Context) {
         self.titlebar(ctx);
 
         let gate = self.open_playlist.is_none()
@@ -8497,6 +9108,134 @@ impl eframe::App for TishoraApp {
         self.wave_settings_window(ctx);
         self.update_dialog_ui(ctx);
         self.toast_ui(ctx);
+    }
+}
+
+impl eframe::App for TishoraApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Плавная смена палитры: все тона интерфейса перетекают за ~0.4 с.
+        let target = palette_for_state(&self.store.state);
+        let target_key = palette_key(&self.store.state);
+        if self.theme_target != target_key {
+            self.theme_target = target_key;
+            self.theme_from = self.pal;
+            self.theme_start = Some(Instant::now());
+        }
+        self.pal = match self.theme_start {
+            Some(t) => {
+                let k = (t.elapsed().as_secs_f32() / 0.38).clamp(0.0, 1.0);
+                if k >= 1.0 {
+                    self.theme_start = None;
+                    target
+                } else {
+                    Palette::lerp(&self.theme_from, &target, ease_out_cubic(k))
+                }
+            }
+            None => target,
+        };
+        self.drain_messages(ctx);
+        self.poll_audio();
+        self.sync_discord();
+        self.sync_bg_image(ctx);
+        self.apply_style(ctx);
+        if let Some(tex) = self.bg_tex.clone() {
+            self.paint_bg(ctx, &tex);
+        } else if self.store.state.liquid_glass {
+            glass_backdrop(ctx, &self.pal);
+        }
+
+        if !self.startup_done {
+            self.startup_done = true;
+            for p in PROV_IDS {
+                if self.has_service(p) {
+                    self.start_sync(p);
+                    self.start_wave_fetch(p);
+                }
+            }
+        }
+        if Instant::now() >= self.next_update_check {
+            self.check_update_async(false);
+        }
+
+        // Заставка при запуске: идёт по собственному таймеру и не обрывается,
+        // даже если приложение уже готово. Пока она закрывает окно, ввод и
+        // отрисовка основного интерфейса отключены; в фазе растворения
+        // интерфейс уже рисуется под ней и плавно проявляется.
+        let splash_t = self.launch_at.elapsed().as_secs_f32();
+        let splash_active = splash_t < SPLASH_TOTAL;
+        let splash_mul = splash_envelope(splash_t);
+        if splash_active && splash_t >= SPLASH_FADE_START && !self.splash_revealed {
+            self.splash_revealed = true;
+            self.view_enter = Instant::now();
+            self.home_enter = Instant::now();
+        }
+        let reveal_ui = !splash_active || self.splash_revealed;
+
+        // Ctrl+K — фокус в строку поиска (когда заставка не блокирует ввод)
+        if reveal_ui && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
+            self.now_playing = false;
+            self.queue_open = false;
+            if self.view != View::Search {
+                self.go(View::Search);
+            }
+            ctx.memory_mut(|m| m.request_focus(Id::new("top-search")));
+        }
+        if reveal_ui && self.now_playing && ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.close_now_playing(ctx);
+        }
+
+        if reveal_ui && self.query.trim() != self.last_query {
+            self.last_query = self.query.trim().to_string();
+            self.search_pending = Some(Instant::now());
+            if self.last_query.chars().count() < 2 {
+                self.search = SearchUi::default();
+            }
+        }
+        if let Some(t) = self.search_pending {
+            if t.elapsed() > Duration::from_millis(450) {
+                self.search_pending = None;
+                if self.last_query.chars().count() >= 2 {
+                    self.start_search(self.last_query.clone());
+                }
+            }
+        }
+
+        if reveal_ui && !ctx.wants_keyboard_input() {
+            let (space, left, right) = ctx.input(|i| {
+                (i.key_pressed(Key::Space), i.key_pressed(Key::ArrowLeft), i.key_pressed(Key::ArrowRight))
+            });
+            if space {
+                self.toggle_play();
+            }
+            if left && self.current_id.is_some() {
+                self.audio.send(AudioCmd::Seek((self.play.pos - 5.0).max(0.0)));
+            }
+            if right && self.current_id.is_some() {
+                self.audio.send(AudioCmd::Seek(self.play.pos + 5.0));
+            }
+        }
+        if let Some((_, t)) = &self.toast {
+            if t.elapsed() > Duration::from_millis(4600) {
+                self.toast = None;
+            }
+        }
+
+        // Пока заставка полностью закрывает окно, основной интерфейс не рисуется;
+        // в фазе растворения он уже под ней и плавно проявляется.
+        if reveal_ui {
+            self.main_ui(ctx);
+        }
+        if splash_active {
+            self.splash_overlay(ctx, splash_t, splash_mul);
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        }
+
+        let gate = self.open_playlist.is_none()
+            && self.view == View::Home
+            && !self.store.has_connected()
+            && self.store.local.is_empty()
+            && self.store.spotify_links.is_empty();
 
         let playing = self.play.state == PlayState::Playing;
         let busy = matches!(self.play.state, PlayState::Playing | PlayState::Loading)
@@ -8508,6 +9247,7 @@ impl eframe::App for TishoraApp {
             || self.pending_play.is_some()
             || self.search.in_flight > 0
             || self.search_pending.is_some()
+            || self.liked_recovery_pending > 0
             || self.toast.is_some();
         let anim = |p: Option<Instant>| p.map(|t| t.elapsed() < Duration::from_millis(480)).unwrap_or(false);
         let pulsing = anim(self.pulse_prev) || anim(self.pulse_next) || anim(self.pulse_play);
@@ -8539,5 +9279,53 @@ mod tests {
         let img = image::load_from_memory(LOGO_APP).expect("icon.png must be a real PNG image");
         assert!(img.width() >= 256 && img.height() >= 256, "icon.png is too small");
         assert_eq!(img.width(), img.height(), "app icon must be square");
+    }
+
+    #[test]
+    fn splash_runs_full_length_and_fades_only_at_the_end() {
+        // Заставка не должна затухать раньше времени: заметную часть времени
+        // она полностью непрозрачна, даже если приложение уже загрузилось.
+        assert!(SPLASH_FADE_START >= 2.0);
+        let mut prev = 1.0;
+        let mut t = 0.0;
+        while t < SPLASH_FADE_START {
+            assert_eq!(splash_envelope(t), 1.0, "заставка померкла раньше времени при t={}", t);
+            t += 0.1;
+        }
+        let mut x = SPLASH_FADE_START;
+        while x <= SPLASH_TOTAL + 0.01 {
+            let a = splash_envelope(x);
+            assert!(a <= prev + 1e-6, "прозрачность должна убывать монотонно");
+            assert!((0.0..=1.0).contains(&a));
+            prev = a;
+            x += 0.05;
+        }
+        assert_eq!(splash_envelope(SPLASH_TOTAL), 0.0);
+        assert_eq!(splash_envelope(SPLASH_TOTAL + 5.0), 0.0);
+        assert!(splash_envelope(SPLASH_TOTAL - SPLASH_FADE * 0.5) > 0.2);
+    }
+
+    #[test]
+    fn splash_progress_fills_to_full_before_fade() {
+        assert_eq!(splash_progress(0.0), 0.0);
+        let mut prev = 0.0;
+        let mut t = 0.0;
+        while t <= SPLASH_FADE_START + 0.01 {
+            let p = splash_progress(t);
+            assert!(p + 1e-6 >= prev, "прогресс должен расти");
+            assert!((0.0..=1.0).contains(&p));
+            prev = p;
+            t += 0.05;
+        }
+        assert_eq!(splash_progress(SPLASH_FADE_START), 1.0);
+        assert_eq!(splash_progress(SPLASH_TOTAL), 1.0);
+        assert!(splash_progress(SPLASH_FADE_START * 0.5) > 0.4);
+    }
+
+    #[test]
+    fn ease_out_back_starts_at_zero_and_lands_on_one() {
+        assert_eq!(ease_out_back(0.0), 0.0);
+        assert!((ease_out_back(1.0) - 1.0).abs() < 1e-5);
+        assert!(ease_out_back(0.7) > 0.9);
     }
 }

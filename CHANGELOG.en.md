@@ -1,8 +1,18 @@
 # Tishora Changelog
 
-Every Tishora release, from the first one to the current one. The current version is **0.2.2** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
+Every Tishora release, from the first one to the current one. The current version is **0.2.3** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
 
 [← README (English)](README.en.md) · [Русская версия](CHANGELOG.md)
+
+## 0.2.3 — Startup splash and reliable likes
+
+**December 28, 2026.** Tishora gets a branded startup splash, and the Liked section shows liked tracks again. Android stays at 0.2.0; the 0.2.0 APK is attached to the release.
+
+- **Startup splash:** a full-screen indigo splash in Tishora's style — the glowing Tishora mark with orbits, the word “Tishora” appearing letter by letter in the brand font with a sweeping highlight, an indigo→mint line, the “МУЗЫКА В ТВОЁМ СТИЛЕ” tagline, a thin loading bar and the version number. The splash runs for 3.4 seconds: fully opaque for 2.8 seconds, then a 0.6-second fade into the already prepared interface.
+- **Its own timeline:** data loading and sync start in the background from the first frame, yet the splash never ends early even if everything is ready. Minimize, maximize and close buttons, dragging by the header and double-click to maximize work; the main interface appears under the splash only during the fade.
+- **Liked tracks show up again:** metadata for tracks you like (as well as play and queue) is now stored in `tishora.json` — up to 600 tracks, deduplicated, with no repeats from the library. Previously only the id was kept, so the section could stay empty after a restart; tracks from search, waves and Spotify-by-link are no longer lost.
+- **Recovering old likes:** pending likes without metadata are fetched automatically via the Yandex Music, VK Music and Spotify APIs during sync and when you open Liked. The section shows “Loading…”, a clear error and a “Retry” button; existing `tishora.json` files load without data loss.
+- **Android:** unchanged — stays at 0.2.0, and the 0.2.0 APK is attached to the release.
 
 ## 0.2.2 — Spotify: Wave, link playback and a cleaner UI
 

@@ -229,3 +229,25 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 - Проверено после публикации: GitHub API releases/latest отдаёт v0.2.2 (не draft, не prerelease), digest Tishora.exe sha256:6f32fa84…bb48d; скачивание releases/latest/download/Tishora.exe и Tishora-android.apk совпало по размеру и SHA-256. APK при загрузке через gh получил имя Tishora-android-0.2.0.apk и был переименован в Tishora-android.apk через PATCH assets API.
 - GitHub Pages: сборка для 0f655a2 завершена (status built); https://qpepmep.github.io/Tishora/ отдаёт 0.2.2 (index.html, releases.json, js/releases-data.js проверены).
 - C:\Users\vaaaa\Downloads\Tishora.exe и dist/ не трогались.
+
+=== ЗАСТАВКА ПРИ ЗАПУСКЕ И ПОЧИНКА «МНЕ НРАВИТСЯ» (28 декабря 2026, не опубликовано) ===
+
+ПРИЧИНА
+- Пользователь: сердечко «Нравится» не показывает трек в разделе «Мне нравится»; причина — state.liked хранил только id, а метаданные треков из поиска/волн жили в эфемерном catalog_tracks и терялись при перезапуске.
+- Пользователь попросил заставку загрузки «как в Кинопоиске, но со своим стилем»: логотип, слово-логотип фирменным шрифтом и текстом Tishora; заставка не должна затухать раньше времени, даже если программа уже запустилась.
+
+СДЕЛАНО (rust/src/store.rs, rust/src/api.rs, rust/src/ui.rs; не закоммичено)
+- store.rs: Store.extras: Vec<Track> (#[serde(default)], лимит EXTRAS_LIMIT = 600) + remember_tracks(): дедупликация, повторный трек поднимается в конец, треки из библиотеки не дублируются; extras участвует в all_tracks/find_track/liked_tracks(); старый tishora.json без extras грузится.
+- api.rs: clean_track_ids; пакетная догрузка метаданных по id — yandex_tracks_by_ids (/tracks?trackIds=, батчи, при ошибке батча fallback по одному), vk_tracks_by_ids (audio.getById, до 100 id), spotify_tracks_by_ids (embed); частичный успех допустим.
+- ui.rs: запоминание треков при лайке, воспроизведении и очереди; cache_spotify_preview обновляет extras; фоновая догрузка «висячих» лайков (recover_missing_likes, Msg::LikedRecovered) при синхронизации и входе в «Мне нравится»; в «Мне нравится» — «Загружаем…», ошибка и кнопка «Повторить».
+- ui.rs: полноэкранная заставка при запуске (оверлей внутри окна): тёмный индиго-фон со свечением, фирменный знак, посимвольное появление «Tishora» (Segoe UI Bold — фирменный шрифт приложения), блик по слову, линия индиго→мята, слоган «МУЗЫКА В ТВОЁМ СТИЛЕ», полоса загрузки, версия; кнопки окна и перетаскивание работают. Таймлайн собственный: SPLASH_TOTAL = 3.4 с, с 2.8 с плавное растворение 0.6 с; приложение и синхронизация стартуют сразу в фоне, но заставка не обрывается при готовности; основной интерфейс не рисуется до фазы растворения, затем проявляется под ней.
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 69 тестов — 65 passed, 0 failed, 4 ignored (в т.ч. новые тесты extras и тайминга заставки: splash_runs_full_length_and_fades_only_at_the_end, splash_progress_fills_to_full_before_fade, ease_out_back_starts_at_zero_and_lands_on_one).
+- cargo build --release: успешно, 0 предупреждений. rust/target/release/Tishora.exe: 9 680 896 байт, SHA256 59734C7E8B5E02919D4507E76D7ED6F8597BBDEC6216A61E70192CA03AB4A17F.
+- Заставка снята на экране (окно 1240×800, 13 кадров от ~0.5 до ~3.75 с): C:\Users\vaaaa\AppData\Local\Temp\opencode\splash-shots\shot-*.png — знак, слово, слоган, полоса; на ~3.2–3.35 с интерфейс уже под затухающей заставкой, к ~3.75 с — чистый экран подключения. До 2.8 с заставка полностью непрозрачна.
+- Проверка на копии реального профиля (tishora.json во временной папке, реальный профиль не трогали): фоновые синхронизация и догрузка восстановили все 5 лайков в extras (yandex:111383358, yandex:129168783, yandex:146565693, yandex:134460391, vk:757720474_456239298) — id совпали с state.liked. Временные копии профиля после проверки удалены.
+
+НЕ СДЕЛАНО
+- Не закоммичено и не запушено в qpepmep/Tishora; версия, CHANGELOG и README не менялись.
+- C:\Users\vaaaa\Downloads\Tishora.exe (запущен, PID 16140) и C:\Users\vaaaa\OneDrive\Documents\Проект по умолчанию\Tishora (копия 0.2.1) не обновлялись — нужно решение пользователя.

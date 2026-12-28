@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const APP_NAME: &str = "Tishora";
-pub const APP_VERSION: &str = "0.2.2";
+pub const APP_VERSION: &str = "0.2.3";
 pub const UPDATE_API_URL: &str = "https://api.github.com/repos/qpepmep/Tishora/releases/latest";
 pub const UPDATE_RELEASES_URL: &str = "https://github.com/qpepmep/Tishora/releases";
 pub const SITE_URL: &str = "https://qpepmep.github.io/Tishora/";
@@ -314,6 +314,10 @@ pub struct Store {
     /// входа в Spotify, Client ID и Premium, полный трек открывается в Spotify.
     #[serde(default)]
     pub spotify_links: Vec<Track>,
+    /// Треки вне библиотеки (поиск, волна, рекомендации), чтобы лайки, очередь
+    /// и история находились после перезапуска (раньше оставался только id).
+    #[serde(default)]
+    pub extras: Vec<Track>,
     pub migration_done: bool,
     #[serde(default)]
     pub yandex_device_id: String,
@@ -324,6 +328,9 @@ pub struct Store {
     #[serde(default)]
     pub eq_enabled: bool,
 }
+
+/// Сколько треков вне библиотеки хранится в `extras`.
+const EXTRAS_LIMIT: usize = 600;
 
 impl Store {
     pub fn load_or_migrate() -> Store {
@@ -406,7 +413,8 @@ impl Store {
         !self.connected_ids().is_empty()
     }
 
-    /// Все треки: провайдеры (яндекс, vk, spotify) и локальные файлы.
+    /// Все треки: провайдеры (яндекс, vk, spotify), ссылки, локальные файлы
+    /// и запомненные треки вне библиотеки.
     pub fn all_tracks(&self) -> Vec<Track> {
         let mut out = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -415,6 +423,7 @@ impl Store {
             .chain(self.providers.spotify_lib.tracks.iter())
             .chain(self.spotify_links.iter())
             .chain(self.local.iter())
+            .chain(self.extras.iter())
         {
             if !t.id.is_empty() && seen.insert(t.id.clone()) {
                 out.push(t.clone());
@@ -429,12 +438,53 @@ impl Store {
             .chain(self.providers.vk_lib.tracks.iter())
             .chain(self.providers.spotify_lib.tracks.iter())
             .chain(self.local.iter())
+            .chain(self.extras.iter())
         {
             if t.id == id {
                 return Some(t.clone());
             }
         }
         None
+    }
+
+    /// Запоминает треки вне библиотеки (поиск, волна, рекомендации): лайки,
+    /// очередь и история хранят только id, поэтому без метаданных они терялись
+    /// после перезапуска. Треки из библиотеки не дублируются, повторное
+    /// запоминание поднимает трек в конец, хранится не больше `EXTRAS_LIMIT`.
+    pub fn remember_tracks(&mut self, tracks: &[Track]) {
+        let mut canonical: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for t in self.providers.yandex_lib.tracks.iter()
+            .chain(self.providers.vk_lib.tracks.iter())
+            .chain(self.providers.spotify_lib.tracks.iter())
+            .chain(self.spotify_links.iter())
+            .chain(self.local.iter())
+        {
+            if !t.id.is_empty() {
+                canonical.insert(t.id.clone());
+            }
+        }
+        let mut merged: Vec<Track> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for t in &self.extras {
+            if !t.id.is_empty() && !canonical.contains(&t.id) && seen.insert(t.id.clone()) {
+                merged.push(t.clone());
+            }
+        }
+        for t in tracks {
+            if t.id.is_empty() || canonical.contains(&t.id) {
+                continue;
+            }
+            if seen.insert(t.id.clone()) {
+                merged.push(t.clone());
+            } else {
+                merged.retain(|x| x.id != t.id);
+                merged.push(t.clone());
+            }
+        }
+        if merged.len() > EXTRAS_LIMIT {
+            merged.drain(0..merged.len() - EXTRAS_LIMIT);
+        }
+        self.extras = merged;
     }
 
     /// Все плейлисты провайдеров + локальные плейлисты (если появятся).
@@ -827,7 +877,7 @@ pub fn _unused(_p: &Path) {}
 
 #[cfg(test)]
 mod tests {
-    use super::Store;
+    use super::{Store, EXTRAS_LIMIT};
 
     #[test]
     fn old_config_without_spotify_links_still_loads() {
@@ -849,5 +899,75 @@ mod tests {
         let t = st.find_track("spotify:abc").expect("link track");
         assert_eq!(t.title, "Song");
         assert!(st.all_tracks().iter().any(|x| x.id == "spotify:abc"));
+    }
+
+    fn track(id: &str, provider: &str, provider_id: &str, title: &str) -> super::Track {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "provider": provider,
+            "providerId": provider_id,
+            "title": title,
+            "artist": "Artist"
+        })).unwrap()
+    }
+
+    #[test]
+    fn old_config_without_extras_still_loads() {
+        let st: Store = serde_json::from_str(r#"{"version":3,"state":{"liked":["yandex:1"]}}"#).unwrap();
+        assert!(st.extras.is_empty());
+        assert!(st.liked_tracks().is_empty());
+    }
+
+    #[test]
+    fn remember_tracks_keeps_only_tracks_outside_library() {
+        let library = track("yandex:1", "yandex", "1", "Из библиотеки");
+        let extra1 = track("yandex:2", "yandex", "2", "Первый лишний");
+        let extra2 = track("yandex:3", "yandex", "3", "Второй лишний");
+        let mut st = Store::default();
+        st.providers.yandex_lib.tracks.push(library.clone());
+
+        st.remember_tracks(&[library, extra1.clone(), extra2]);
+        assert_eq!(st.extras.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["yandex:2", "yandex:3"]);
+        assert_eq!(st.find_track("yandex:2").map(|t| t.title), Some("Первый лишний".to_string()));
+        assert_eq!(st.find_track("yandex:1").map(|t| t.title), Some("Из библиотеки".to_string()));
+        assert!(st.all_tracks().iter().any(|t| t.id == "yandex:2"));
+
+        // Повторное запоминание поднимает трек в конец списка, не создавая дублей.
+        st.remember_tracks(std::slice::from_ref(&extra1));
+        assert_eq!(st.extras.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["yandex:3", "yandex:2"]);
+    }
+
+    #[test]
+    fn remember_tracks_respects_limit() {
+        let mut st = Store::default();
+        let many: Vec<super::Track> = (1..=(EXTRAS_LIMIT + 10))
+            .map(|i| track(&format!("yandex:{}", i), "yandex", &i.to_string(), "Трек"))
+            .collect();
+        st.remember_tracks(&many);
+        assert_eq!(st.extras.len(), EXTRAS_LIMIT);
+        assert_eq!(st.extras.first().map(|t| t.id.as_str()), Some("yandex:11"));
+        let last_id = format!("yandex:{}", EXTRAS_LIMIT + 10);
+        assert_eq!(st.extras.last().map(|t| t.id.as_str()), Some(last_id.as_str()));
+    }
+
+    #[test]
+    fn liked_extra_track_survives_restart() {
+        let mut st = Store::default();
+        let t = track("yandex:555", "yandex", "555", "Любимый трек");
+        assert!(st.toggle_liked("yandex:555"));
+        st.remember_tracks(std::slice::from_ref(&t));
+
+        let saved = serde_json::to_string(&st).unwrap();
+        let restored: Store = serde_json::from_str(&saved).unwrap();
+        let liked = restored.liked_tracks();
+        assert_eq!(liked.len(), 1);
+        assert_eq!(liked[0].id, "yandex:555");
+        assert_eq!(liked[0].title, "Любимый трек");
+
+        // После снятия лайка трек остаётся в extras (для истории/очереди).
+        let mut restored = restored;
+        assert!(!restored.toggle_liked("yandex:555"));
+        assert!(restored.liked_tracks().is_empty());
+        assert!(restored.find_track("yandex:555").is_some());
     }
 }

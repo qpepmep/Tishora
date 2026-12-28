@@ -20,19 +20,19 @@
   <meta property="og:locale" content="ru_RU">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="css/redesign.css?v=1">
+  <link rel="stylesheet" href="css/splash.css?v=1">
   <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
   <a class="skip" href="#main">Перейти к содержанию</a>
 
-  <div class="intro-screen" id="intro-screen" aria-label="Tishora" role="status">
-    <div class="intro-stars" aria-hidden="true"></div>
-    <div class="intro-orbit intro-orbit-a"></div>
-    <div class="intro-orbit intro-orbit-b"></div>
-    <div class="intro-orbit intro-orbit-c"></div>
-    <div class="intro-mark"><img src="assets/icon.png" alt="Tishora"></div>
-    <div class="intro-wordmark"><strong>Tishora</strong><span></span><small>МУЗЫКА В ТВОЁМ СТИЛЕ</small></div>
-  </div>
+<main class="stage" id="stage" aria-label="Заставка Tishora">
+ <div class="topline"><span>TISHORA / INTRO</span><span class="status"><i></i> SYSTEM READY</span></div>
+ <canvas class="canvas" id="particles" aria-hidden="true"></canvas>
+ <div class="center" id="center"><div class="glow"></div><div class="logo-halo"></div><div class="orbit"></div><div class="orbit b"></div><div class="orbit c"></div><img class="logo" alt="Логотип Tishora" src="assets/icon.png"></div>
+ <div class="wordmark"><h1>Tishora</h1><div class="rule"></div><div class="tagline">МУЗЫКА В ТВОЁМ СТИЛЕ</div></div>
+ <div class="version">v0.2.4</div><div class="actions"><button id="replay" type="button">↻ Повторить</button><button id="pause" type="button">Ⅱ Пауза</button></div>
+</main>
 
   <div class="backdrop" aria-hidden="true">
     <span class="blob blob-1"></span>
@@ -634,23 +634,7 @@
   </noscript>
 
 
-  <script>
-  (function () {
-    var intro = document.getElementById('intro-screen');
-    if (!intro) return;
-    var stars = intro.querySelector('.intro-stars');
-    for (var i = 0; i < 54; i++) {
-      var star = document.createElement('i');
-      star.className = 'intro-star';
-      star.style.left = (Math.random() * 100) + '%';
-      star.style.top = (Math.random() * 100) + '%';
-      star.style.animationDelay = (Math.random() * 3.5) + 's';
-      stars.appendChild(star);
-    }
-    window.setTimeout(function () { intro.classList.add('is-hidden'); }, 2800);
-    window.setTimeout(function () { intro.remove(); }, 3700);
-  })();
-  </script>
+  <script>(()=>{const stage=document.getElementById('stage'),canvas=document.getElementById('particles'),ctx=canvas.getContext('2d');let w=0,h=0,raf=0,paused=false,particles=[];function resize(){const d=Math.min(devicePixelRatio||1,2);w=stage.clientWidth;h=stage.clientHeight;canvas.width=w*d;canvas.height=h*d;ctx.setTransform(d,0,0,d,0,0);particles=Array.from({length:Math.max(45,Math.round(w*h/12500))},()=>({x:Math.random()*w,y:Math.random()*h,r:Math.random()*1.25+.35,a:Math.random()*.55+.12,s:Math.random()*.22+.04,p:Math.random()*Math.PI*2}));}function draw(t){ctx.clearRect(0,0,w,h);for(const p of particles){const f=.65+.35*Math.sin(t*.001*p.s*5+p.p);ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle='rgba(255,255,255,'+(p.a*f)+')';ctx.shadowBlur=8;ctx.shadowColor='rgba(255,255,255,.6)';ctx.fill();if(!paused){p.y-=p.s*.18;if(p.y< -4){p.y=h+4;p.x=Math.random()*w;}}}ctx.shadowBlur=0;if(!paused)raf=requestAnimationFrame(draw);}function start(){cancelAnimationFrame(raf);paused=false;stage.classList.remove('done','leaving');document.getElementById('pause').textContent='Ⅱ Пауза';resize();raf=requestAnimationFrame(draw);}document.getElementById('replay').addEventListener('click',start);document.getElementById('pause').addEventListener('click',()=>{paused=!paused;document.getElementById('pause').textContent=paused?'▶ Продолжить':'Ⅱ Пауза';if(!paused)raf=requestAnimationFrame(draw);else cancelAnimationFrame(raf);});window.addEventListener('resize',resize);start();setTimeout(()=>{stage.classList.add('done');setTimeout(()=>stage.classList.add('leaving'),900);setTimeout(()=>{stage.remove();cancelAnimationFrame(raf);},2000);},4000);})();</script>
 
   <script src="js/releases-data.js" defer></script>
   <script src="js/app.js" defer></script>

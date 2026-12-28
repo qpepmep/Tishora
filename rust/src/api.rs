@@ -6,14 +6,13 @@ use base64::Engine;
 use md5::Md5;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
 use std::fs;
 use std::io::Read;
 #[cfg(windows)]
 use std::io::Write;
 use std::path::Path;
-#[cfg(windows)]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Tishora/3.0.0";

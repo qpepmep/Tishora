@@ -604,6 +604,25 @@
     </div>
   </noscript>
 
+
+  <script>
+  (function () {
+    var intro = document.getElementById('intro-screen');
+    if (!intro) return;
+    var stars = intro.querySelector('.intro-stars');
+    for (var i = 0; i < 54; i++) {
+      var star = document.createElement('i');
+      star.className = 'intro-star';
+      star.style.left = (Math.random() * 100) + '%';
+      star.style.top = (Math.random() * 100) + '%';
+      star.style.animationDelay = (Math.random() * 3.5) + 's';
+      stars.appendChild(star);
+    }
+    window.setTimeout(function () { intro.classList.add('is-hidden'); }, 4000);
+    window.setTimeout(function () { intro.remove(); }, 5000);
+  })();
+  </script>
+
   <script src="js/releases-data.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>

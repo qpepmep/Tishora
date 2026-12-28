@@ -8,21 +8,45 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const APP_NAME: &str = "Tishora";
-pub const APP_VERSION: &str = "0.2.3";
+pub const APP_VERSION: &str = "0.2.4";
 pub const UPDATE_API_URL: &str = "https://api.github.com/repos/qpepmep/Tishora/releases/latest";
 pub const UPDATE_RELEASES_URL: &str = "https://github.com/qpepmep/Tishora/releases";
 pub const SITE_URL: &str = "https://qpepmep.github.io/Tishora/";
 
-pub const THEMES: [(&str, &str); 8] = [
-    ("aurora", "Aurora"),
-    ("nebula", "Nebula"),
-    ("neon", "Neon"),
-    ("vinyl", "Vinyl"),
-    ("sakura", "Sakura"),
-    ("cyber", "Cyber"),
-    ("sunset", "Sunset"),
-    ("minimal", "Minimal"),
+/// Темы оформления: идентификатор, название и короткое описание для карточки выбора.
+/// Первая тема — «Тёмная» — основная и используется по умолчанию.
+pub const THEMES: [(&str, &str, &str); 9] = [
+    ("dark", "Тёмная", "Строгая чёрно-белая"),
+    ("light", "Светлая", "Чистая белая классика"),
+    ("aurora", "Aurora", "Тихий бирюзовый"),
+    ("nebula", "Nebula", "Лавандовые сумерки"),
+    ("neon", "Neon", "Сдержанный розовый неон"),
+    ("vinyl", "Vinyl", "Тёплый янтарь и дерево"),
+    ("sakura", "Sakura", "Пудровая сакура"),
+    ("cyber", "Cyber", "Холодный бирюзовый"),
+    ("sunset", "Sunset", "Тёплый закат"),
 ];
+
+/// Приводит идентификатор темы к актуальному списку.
+/// Старая пара `minimal` + `darkMode` превращается в «Тёмную» или «Светлую»,
+/// старые цветные темы сохраняются, неизвестное или пустое имя — «Тёмная».
+pub fn normalize_theme(theme: &str, legacy_dark_mode: bool) -> &'static str {
+    match theme {
+        "minimal" => {
+            if legacy_dark_mode {
+                "dark"
+            } else {
+                "light"
+            }
+        }
+        "" => "dark",
+        other => THEMES
+            .iter()
+            .find(|(id, _, _)| *id == other)
+            .map(|(id, _, _)| *id)
+            .unwrap_or("dark"),
+    }
+}
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -148,13 +172,14 @@ pub struct UserInfo {
     pub product: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// Принудительно использовать тёмную основу в обычном и Liquid Glass режимах.
-    #[serde(default)]
+    /// Устаревшее поле старых профилей (`darkMode`): только читается при загрузке,
+    /// чтобы перенести `minimal` в «Тёмную» или «Светлую», и больше не сохраняется.
+    #[serde(default, skip_serializing)]
     pub dark_mode: bool,
     /// Использовать полупрозрачное оформление Liquid Glass.
     #[serde(default)]
@@ -165,7 +190,8 @@ pub struct AppState {
     /// Матовость Liquid Glass: 0 — прозрачнее, 100 — плотнее.
     #[serde(default = "default_glass_matte")]
     pub glass_matte: u8,
-    /// Насколько заметен эффект системного размытия за стеклом.
+    /// Выразительность Liquid Glass (0..100): сила оттенка стекла и акцентов,
+    /// а в чёрно-белых темах — контраст мягких панелей.
     #[serde(default = "default_glass_blur")]
     pub glass_blur: u8,
     #[serde(default = "default_volume")]
@@ -223,7 +249,39 @@ pub struct AppState {
     pub bg_dim: u8,
 }
 
-fn default_theme() -> String { "aurora".into() }
+impl Default for AppState {
+    /// Значения по умолчанию берутся из serde-атрибутов полей: так новый профиль
+    /// сразу получает «Тёмную» тему, стандартный акцент стекла и остальные дефолты.
+    fn default() -> Self {
+        serde_json::from_str("{}").expect("AppState defaults must deserialize")
+    }
+}
+
+impl AppState {
+    /// Переносит тему старого профиля в актуальную модель. Возвращает `true`,
+    /// если состояние изменилось и его стоит пересохранить.
+    pub fn migrate_legacy_theme(&mut self) -> bool {
+        let target = normalize_theme(&self.theme, self.dark_mode);
+        let mut changed = self.theme != target || self.dark_mode;
+        self.theme = target.to_string();
+        self.dark_mode = false;
+        if self.glass_color > 10 {
+            self.glass_color = 10;
+            changed = true;
+        }
+        if self.glass_matte > 100 {
+            self.glass_matte = 100;
+            changed = true;
+        }
+        if self.glass_blur > 100 {
+            self.glass_blur = 100;
+            changed = true;
+        }
+        changed
+    }
+}
+
+fn default_theme() -> String { "dark".into() }
 fn default_glass_color() -> u8 { 10 }
 fn default_glass_matte() -> u8 { 0 }
 fn default_glass_blur() -> u8 { 18 }
@@ -343,6 +401,9 @@ impl Store {
                 if st.yandex_device_id.is_empty() {
                     st.yandex_device_id = format!("tishora-{}", random_hex(12));
                 }
+                if st.state.migrate_legacy_theme() {
+                    st.save();
+                }
                 return st;
             }
         }
@@ -355,9 +416,7 @@ impl Store {
         if st.yandex_device_id.is_empty() {
             st.yandex_device_id = format!("tishora-{}", random_hex(12));
         }
-        if st.state.theme.is_empty() {
-            st.state.theme = default_theme();
-        }
+        st.state.migrate_legacy_theme();
         if st.state.repeat.is_empty() {
             st.state.repeat = default_repeat();
         }
@@ -581,7 +640,8 @@ fn migrate_from_webview() -> Option<Store> {
             st.state.repeat = v.get("repeat").and_then(|x| x.as_str()).unwrap_or("off").to_string();
             st.state.volume = v.get("volume").and_then(|x| x.as_f64()).unwrap_or(0.7) as f32;
             st.state.muted = v.get("muted").and_then(|x| x.as_bool()).unwrap_or(false);
-            st.state.theme = v.get("theme").and_then(|x| x.as_str()).unwrap_or("aurora").to_string();
+            st.state.theme = v.get("theme").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            st.state.dark_mode = v.get("darkMode").and_then(|x| x.as_bool()).unwrap_or(false);
             st.state.visualizer = v.get("visualizer").and_then(|x| x.as_str()).unwrap_or("off").to_string();
             st.state.bg_anim = v.get("bgAnim").and_then(|x| x.as_bool()).unwrap_or(true);
             st.state.liked = v.get("liked").and_then(|x| x.as_array())
@@ -883,6 +943,55 @@ mod tests {
     fn old_config_without_spotify_links_still_loads() {
         let st: Store = serde_json::from_str(r#"{"version":3,"providers":{"spotify":{}}}"#).unwrap();
         assert!(st.spotify_links.is_empty());
+        assert_eq!(st.state.theme, "dark");
+        assert_eq!(st.state.glass_color, 10);
+    }
+
+    #[test]
+    fn default_state_uses_dark_theme_and_sane_glass_defaults() {
+        let st = Store::default();
+        assert_eq!(st.state.theme, "dark");
+        assert!(!st.state.dark_mode);
+        assert_eq!(st.state.volume, 0.7);
+        assert_eq!(st.state.repeat, "off");
+        assert_eq!(st.state.glass_color, 10);
+        assert_eq!(st.state.glass_blur, 18);
+        assert_eq!(super::THEMES.len(), 9);
+        assert_eq!(super::THEMES[0].0, "dark");
+    }
+
+    #[test]
+    fn legacy_minimal_migrates_to_mono_theme_by_dark_mode() {
+        let mut dark: Store = serde_json::from_str(r#"{"state":{"theme":"minimal","darkMode":true}}"#).unwrap();
+        assert!(dark.state.dark_mode, "старое поле darkMode должно прочитаться");
+        assert!(dark.state.migrate_legacy_theme());
+        assert_eq!(dark.state.theme, "dark");
+        assert!(!dark.state.dark_mode);
+        let saved = serde_json::to_string(&dark).unwrap();
+        assert!(!saved.contains("darkMode"), "устаревшее поле не должно сохраняться: {saved}");
+
+        let mut light: Store = serde_json::from_str(r#"{"state":{"theme":"minimal","darkMode":false}}"#).unwrap();
+        assert!(light.state.migrate_legacy_theme());
+        assert_eq!(light.state.theme, "light");
+        assert!(!light.state.migrate_legacy_theme(), "повторная миграция ничего не меняет");
+    }
+
+    #[test]
+    fn legacy_colored_and_unknown_themes_are_normalized() {
+        assert_eq!(super::normalize_theme("aurora", true), "aurora");
+        assert_eq!(super::normalize_theme("sakura", false), "sakura");
+        assert_eq!(super::normalize_theme("dark", false), "dark");
+        assert_eq!(super::normalize_theme("light", true), "light");
+        assert_eq!(super::normalize_theme("minimal", true), "dark");
+        assert_eq!(super::normalize_theme("minimal", false), "light");
+        assert_eq!(super::normalize_theme("", false), "dark");
+        assert_eq!(super::normalize_theme("atari", false), "dark");
+
+        // Старая цветная тема с включённым darkMode остаётся собой, флаг сбрасывается.
+        let mut st: Store = serde_json::from_str(r#"{"state":{"theme":"neon","darkMode":true}}"#).unwrap();
+        assert!(st.state.migrate_legacy_theme());
+        assert_eq!(st.state.theme, "neon");
+        assert!(!st.state.dark_mode);
     }
 
     #[test]

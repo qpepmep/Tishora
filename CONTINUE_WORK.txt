@@ -277,3 +277,54 @@ VK ВХОД — ЧТО ПРОВЕРИТЬ
 - Скачивание releases/latest/download/Tishora.exe и Tishora-android.apk совпало по размеру и SHA-256; скрипт проверки — C:\Users\vaaaa\AppData\Local\Temp\opencode\verify_release_023.py (ALL OK).
 - C:\Users\vaaaa\Downloads\Tishora.exe (запущен, PID 16140), C:\Users\vaaaa\OneDrive\Documents\Проект по умолчанию\Tishora (копия 0.2.1) и реальный %APPDATA%\Tishora\tishora.json не трогались.
 - Дополнение после публикации: C:\Users\vaaaa\Downloads\Tishora.exe теперь 0.2.3 (9 691 648 байт, SHA256 307CB176475366C8348FCE0B9ECA2A54FB2C6F11833D3BF620C01D670374302E, изменён 28.12.2026 15:19:09, PID 9476) — приложение обновило себя само через автообновление после выхода релиза; вручную этот файл не заменяли. Копия в Documents\Проект по умолчанию\Tishora осталась 0.2.1 (dist\Tishora.exe 9 413 632 байт), решение пользователя по ней не принято.
+
+=== Переработка оформления (в работе, 28.12.2026) ===
+
+СДЕЛАНО (в клоне C:\Users\vaaaa\AppData\Local\Temp\opencode\Tishora, main, НЕ закоммичено; версия пока 0.2.3)
+- theme.rs: 9 палитр (dark, light, aurora, nebula, neon, vinyl, sakura, cyber, sunset), mono у dark/light (строго R=G=B), liquid_glass с явными параметрами matte (плотность/дымка) и expressiveness (оттенок стекла/акцентов), непрозрачные рамки border/border_strong (mix(orig_bg, orig_text, 0.11/0.23)), readable_accent (pub), тесты.
+- store.rs: THEMES 9x3, normalize_theme, migrate_legacy_theme (minimal+darkMode → dark/light, неизвестный id → dark), dark_mode — legacy (skip_serializing), дефолты liquid_glass: glass_color=10, glass_matte=0, glass_blur=18; тесты миграции.
+- ui.rs: mono-адаптация (логотипы grayscale, splash, heart/green/prov-цвета, paint_btn, wave_glow_colors, titlebar, glass_backdrop, text3); кнопка «Сменить стиль» в топбаре (36 px, IC_PALETTE, f_sb(13.0)); модальное окно style_window (9 карточек тем, тумблер Liquid Glass 48x26, 11 оттенков стекла 6+5, слайдеры «Матовость»/«Выразительность», непрозрачная палитра диалога); «Настройки → Оформление» — карточка-сводка с кнопкой «Сменить стиль»; toggle_switch_sized.
+- Починка ползунков «Матовость» и «Выразительность» (жалоба пользователя «не рабочие, ничего не меняют»):
+  * liquid_glass: прозрачность теперь 186..246 по матовости (+ морозная дымка к белому в тёмных, к чёрному в светлых), выразительность управляет насыщенностью оттенка стекла и акцентов (0 — приглушённый тон, 100 — чистый оттенок стекла); в mono — контраст стеклянных панелей без цветного оттенка; accent в mono всегда белый/чёрный; accent при express=100 совпадает с выбранным оттенком.
+  * Слайдеры в модалке реально меняют state.glass_matte/glass_blur (palette_key включает оба, палитра плавно перетекает за 0.38 с).
+  * Подсказки обновлены: «Плотнее и матовее панели — фон меньше просвечивает», «Насыщеннее оттенок стекла и акцентов» / для mono «Контрастнее стеклянные панели — без цветного оттенка».
+  * Свотчи оттенков в широком окне — 6 в ряд (6+5), «Стандарт» показывает фактический акцент при текущей выразительности.
+  * store.rs: комментарий к glass_blur обновлён.
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 71 passed, 0 failed, 4 ignored; cargo build --release: успешно.
+- Пиксельные замеры скриншотов (shots\chk-*):
+  * dark home: матовость 0→100 — средняя яркость 46.5→54.2 (48% пикселей меняются >8); выразительность 0→100 — 44.1→57.4 (93% >8).
+  * aurora home: матовость 0→100 — 52.2→59.1; выразительность 0→100 — 50.4→57.5 (95% >8).
+  * sakura home: матовость 0→100 — 209.1→216.0; выразительность 0→100 — 214.2→211.4.
+  * модалка dark: матовость 0→100 — 35.9→40.6; выразительность 0→100 — 33.7→44.3.
+- Интерактивно: клики по трекам ползунков в модалке (chk3-click) — glassMatte 0→62, glassBlur 18→75 в tishora.json; home mean L 48.9→58.1 (mean|d|=11.6); скриншоты shots\chk3-click\.
+- Скриншоты: shots\chk-dark-*, chk-aur-*, chk-sak-* (home/modal, крайние значения), shots\chk2-aur, chk2-sak (модалка с сеткой оттенков 6+5), shots\sl\ (aurora glass), shots\v2-* (dark/light), shots\sw-* (все 9 тем), shots\splash-*.
+- Модалка теперь целиком помещается в окне 1240x800 (высота ~731 px, поля ~34 px сверху/снизу), центрирование по горизонтали в пределах ~2 px.
+
+НЕ СДЕЛАНО / ОТКРЫТО
+- Коммит и релиз 0.2.4 не выпускались (версия в Cargo.toml/CHANGELOG/сайте осталась 0.2.3) — согласовать с пользователем.
+- В настройках остался дублирующий заголовок «Оформление» (крупный заголовок страницы + section_head «Оформление») — при желании переименовать секцию.
+- Реальный %APPDATA%\Tishora\tishora.json и Downloads\Tishora.exe не трогались.
+
+ДОПОЛНЕНИЕ (28.12.2026, после проверки ползунков)
+- В настройках секция «Оформление» переименована в «Тема и панели» (подзаголовок «Текущий стиль и переход к смене темы») — убран дублирующий заголовок с вкладкой и страницей.
+- Свотчи оттенков в модалке: 6 в ряд в широком окне (6+5), «Стандарт» больше не висит один на третьей строке.
+- Финальная сборка: cargo check --tests 0 предупреждений/0 ошибок, cargo test 71 passed / 0 failed / 4 ignored, cargo build --release успешно; Tishora.exe 9 718 272 байт.
+- Финальные скриншоты: shots\final-dark, shots\final-light, shots\final-aurora-glass (home.png, modal.png, settings.png).
+- Обновлены скриншоты 0.2.4 в C:\Users\vaaaa\AppData\Local\Temp\opencode\shots\ (final-dark, final-light, final-aurora-glass, sw-neon, sw-sakura, sw-versions, sw-integrations) — см. раздел релиза 0.2.4 ниже.
+
+=== РЕЛИЗ 0.2.4: ОФОРМЛЕНИЕ — «ТЁМНАЯ», «СВЕТЛАЯ» И ЖИВОЙ LIQUID GLASS (28 декабря 2026) ===
+
+ЧТО ВОШЛО В 0.2.4
+- Версия поднята до 0.2.4: rust/Cargo.toml, rust/Cargo.lock, rust/src/store.rs (APP_VERSION), rust/src/main.rs (doc-комментарий), rust/src/ui.rs (CHANGELOG: новая запись 0.2.4 + текущая версия).
+- CHANGELOG.md и CHANGELOG.en.md: раздел 0.2.4 (девять тем, «Сменить стиль», Liquid Glass для всех тем, рабочие ползунки, «Тема и панели», Android без изменений).
+- README.md: версия 0.2.4, пункт «9 тем и живой Liquid Glass», новые скриншоты (theme-light.jpg, modal-change-style.jpg; обновлены home-1440.jpg, theme-neon.jpg, theme-sakura.jpg; удалены theme-minimal.jpg и modal-theme-studio.jpg), пример команды релиза v0.2.4, English (short).
+- docs/: index.html обновлён до 0.2.4 (мета-теги, hero, «9 тем и живой Liquid Glass», блок «Новая версия 0.2.4», таймлайн, карточка релиза 0.2.4, окно скачивания, SHA-256 9e557d754b56452548c6381bf3a91990a7bbfa061cfbaab7184f6c91bdd1ede5, размер 9,3 МБ), releases.json и js/releases-data.js (запись 0.2.4, latest v0.2.4, 0.2.3 переведён на /releases/download/v0.2.3/... и latest: false).
+- Скриншоты 0.2.4 сняты после пересборки, в шапке v0.2.4 (скрипт tishora_ui_shot3.ps1: PrintWindow + активация окна; окно 1240×800; реальный профиль копируется только для чтения во временную папку): docs/assets/screens/desktop-home.webp («Тёмная»), desktop-themes.webp (окно «Сменить стиль» в Aurora Glass: Liquid Glass вкл, оттенки 6+5, ползунки 35%/70%), desktop-light.webp («Светлая», вместо desktop-minimal.webp), desktop-neon.webp, desktop-sakura.webp (светлая Sakura), desktop-versions.webp (Настройки → Обновления: «История версий» с 0.2.4), desktop-integrations.webp (Настройки → Интеграции); screenshots/home-1440.jpg, modal-change-style.jpg (вместо modal-theme-studio.jpg), theme-light.jpg (вместо theme-minimal.jpg), theme-neon.jpg, theme-sakura.jpg — теперь настоящие JPEG (качество 88), раньше были PNG с расширением .jpg. Не обновлялись (остались из прошлых выпусков): desktop-splash.webp (заставка 0.2.3), desktop-setup.webp, desktop-nowplaying.webp, а также gate-1440.jpg, gate-setup.jpg, nowplaying.jpg, integrations.jpg, versions-1440.jpg в screenshots/.
+- Android-исходники и APK не менялись (0.2.0).
+
+ПРОВЕРЕНО (28.12.2026)
+- cargo check --tests: 0 предупреждений, 0 ошибок; cargo test: 71 passed, 0 failed, 4 ignored; cargo build --release: успешно, 0 предупреждений.
+- rust/target/release/Tishora.exe: 9 710 080 байт, SHA256 9E557D754B56452548C6381BF3A91990A7BBFA061CFBAAB7184F6C91BDD1EDE5, ProductVersion/FileVersion 0.2.4.
+- HTML сайта разобран без ошибок, все ссылки на ассеты существуют, releases.json валиден (17 выпусков), releases-data.js совпадает с releases.json.

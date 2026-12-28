@@ -1,8 +1,19 @@
 # Tishora Changelog
 
-Every Tishora release, from the first one to the current one. The current version is **0.2.3** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
+Every Tishora release, from the first one to the current one. The current version is **0.2.4** for Windows and **0.2.0** for Android: a native Windows app written in Rust (egui/eframe) and a native Android app written in Kotlin (Jetpack Compose, Media3). Earlier releases were renumbered to `0.1.x` and `0.0.x` with a `-бета` ("beta") suffix; the previous number is shown in parentheses in each heading. Those suffixes are part of the canonical release tags and are kept as-is here. The auto-updater ignores the legacy GitHub tags `v1.x` and `v2.0.0`.
 
 [← README (English)](README.en.md) · [Русская версия](CHANGELOG.md)
+
+## 0.2.4 — Appearance: Dark, Light and living Liquid Glass
+
+**December 28, 2026.** Tishora gets a reworked appearance: Dark and Light are now separate strict black-and-white themes, all nine themes work in both dense and soft Liquid Glass modes, and changing the theme, glass tint, Matte and Expressiveness is now done in the “Change style” window from the title bar. Android stays at 0.2.0; the 0.2.0 APK is attached to the release.
+
+- **Nine themes:** “Dark” (the default) and “Light” are strictly black-and-white with no colour tint; Aurora, Nebula, Neon, Vinyl, Sakura, Cyber and Sunset are coloured. Each theme has its own palette, a smooth cross-fade when switching and tidy opaque borders. The old Minimal theme becomes Dark or Light on upgrade depending on whether dark mode was on; an unknown or empty theme falls back to Dark.
+- **“Change style” button:** a large button in the title bar opens a modal window above the app with cards for all nine themes, an animated Liquid Glass toggle, glass tints (6+5 in a row; “Standard” shows the current accent) and Matte and Expressiveness sliders with percentages. The window closes with the X, a click outside or Esc, and fits completely in a 1240×800 window.
+- **Liquid Glass for every theme:** dense mode uses flat opaque panels, soft Liquid Glass uses translucent glass. Coloured themes tint the glass with the selected colour; Dark and Light stay black-and-white. “Matte” controls panel density and the frosted haze (lighter in dark themes, darker in light ones), “Expressiveness” controls how saturated the glass tint and accents are, and for monochrome themes the contrast of the glass panels.
+- **Working sliders:** Matte and Expressiveness now really change the interface — panels, accents and background follow the thumb, and the values are saved to `tishora.json`. Tint swatches show the actual colour at the current expressiveness.
+- **Settings → Appearance:** the section is renamed to “Theme and panels” — a card with the current style (e.g. “Dark · Liquid Glass”) and a “Change style” button instead of a duplicate heading; slider hints explain what they change.
+- **Android:** unchanged — stays at 0.2.0, and the 0.2.0 APK is attached to the release.
 
 ## 0.2.3 — Startup splash and reliable likes
 

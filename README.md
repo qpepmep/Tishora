@@ -7,7 +7,7 @@
 **Спокойный музыкальный плеер для Windows и Android.**  
 Яндекс Музыка, VK Музыка, Spotify и локальные файлы — в одном тихом интерфейсе.
 
-Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.3** для Windows: фирменная заставка при запуске и надёжный раздел «Мне нравится», который снова показывает треки, отмеченные сердечком. Для Android актуальна версия **0.2.0**.
+Раньше плеер назывался Novera; в версии 0.1.2-бета он сменил имя на Tishora и получил новый логотип. Текущая версия — **0.2.4** для Windows: переработанное оформление — отдельные «Тёмная» и «Светлая», девять тем, живой Liquid Glass с рабочими ползунками «Матовость» и «Выразительность» и окно «Сменить стиль» в шапке. Для Android актуальна версия **0.2.0**.
 
 [![Скачать Tishora.exe](https://img.shields.io/badge/скачать-Tishora.exe-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=windows&logoColor=9ad1c3)](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)
 [![Сайт Tishora](https://img.shields.io/badge/Сайт-Tishora-9ad1c3?style=flat-square&labelColor=0b0c0e&logo=githubpages&logoColor=9ad1c3)](https://qpepmep.github.io/Tishora/)
@@ -16,7 +16,7 @@
 
 </div>
 
-![Главная страница Tishora в теме Aurora](screenshots/home-1440.jpg)
+![Главная страница Tishora в теме «Тёмная»](screenshots/home-1440.jpg)
 
 ## Что такое Tishora
 
@@ -24,7 +24,7 @@ Tishora — лёгкий музыкальный плеер с одним акц�
 
 - **Только ваша музыка** — встроенных демо-треков нет. Пока не подключён хотя бы один сервис, показывается спокойный экран подключения; уже выполненный вход (например, в `Tishora.exe`) подхватывается сразу.
 - **Фирменная заставка при запуске** — 3,4 секунды в стиле Tishora: светящийся знак, посимвольное появление слова «Tishora» фирменным шрифтом с бликом, линия индиго→мята, слоган «МУЗЫКА В ТВОЁМ СТИЛЕ» и тонкая полоса загрузки. Заставка не обрывается, даже если всё уже загрузилось: 2,8 секунды она полностью непрозрачна, а затем 0,6 секунды плавно растворяется в готовый интерфейс.
-- **8 тем оформления** — Aurora, Nebula, Neon, Vinyl, Sakura, Cyber, Sunset и светлая Minimal. Каждая тема мягко тонирует не только акцент, но и фон, панели, границы и дорожки плеера, а переключается плавным перетеканием цветов. В Студии тем можно собрать собственное оформление.
+- **9 тем и живой Liquid Glass** — «Тёмная» (основная, строго чёрно-белая), «Светлая» и семь цветных: Aurora, Nebula, Neon, Vinyl, Sakura, Cyber и Sunset. Каждая тема работает в плотном режиме и в мягком Liquid Glass, плавно перетекая при переключении. Кнопка **«Сменить стиль»** в шапке открывает окно выбора: темы, оттенок стекла, «Матовость» и «Выразительность»; у «Тёмной» и «Светлой» стекло остаётся чёрно-белым, а ползунки меняют его плотность и контраст.
 - **«Моя волна»** — персональная подборка на главной: выберите настроение (спокойная, грустная, весёлая, бодрая, для сна, в дорогу, романтическая, фокус) и альбом-опору (или доверьте выбор вкусам), а Tishora соберёт до 32 треков по жанрам из ваших сервисов и локальных файлов. Кнопка «Другая волна» перемешивает подборку, «Слушать волну» запускает её целиком.
 - **Живые анимации** — на главной плавно появляются блоки, парят обложка и логотипы сервисов, вращаются орбиты и дышат световые пятна, а строки «Волны» переливаются. Кнопки «Назад», «Play/Pause» и «Вперёд» в панели плеера и на экране «Сейчас играет» отзываются на наведение и нажатие, показывают импульс, перетекание Play↔Pause, индикатор загрузки и дугу прогресса.
 - **4 спокойных визуализатора** — «Столбцы», «Горизонт», «Точки» и «Зеркало». Двигаются в такт треку, на паузе затихают.
@@ -34,22 +34,22 @@ Tishora — лёгкий музыкальный плеер с одним акц�
 - **Надёжные лайки** — треки, отмеченные сердечком, сохраняются вместе с метаданными (до 600, без дублей) и не теряются после перезапуска; старые отметки автоматически догружаются через API Яндекс Музыки, VK Музыки и Spotify, а в «Мне нравится» видны загрузка, ошибка и кнопка «Повторить».
 - **Поиск и командная палитра** (`Ctrl+K`), горячие клавиши, контекстные меню, уведомления.
 - **Интеграции**: Яндекс Музыка (вход через Яндекс ID по коду и воспроизведение), VK Музыка (вход через VK: в приложении открывается страница входа VK в браузере, после чего ссылка или токен вставляются в Tishora), Spotify (вход по PKCE в один клик со встроенным Client ID сборки или со своим Client ID, импорт лайков и плейлистов, поиск, отдельная «Волна Spotify», 30-секундные превью с ленивой загрузкой, «Spotify по ссылке» без входа и Premium и кнопка «Открыть в Spotify»; в личном тарифе Spotify Developer API работает только у владельца приложения с активной подпиской Spotify Premium и у аккаунтов из User Management — до 5 пользователей). В приложении у сервисов узнаваемые логотипы. На странице «Сервисы и интеграции» — три компактные карточки. SoundCloud удалён в 0.1.1-бета (бывшая 1.3.0): сервис закрыл сторонним плеерам доступ к API, и воспроизведение перестало работать.
-- **Окно без рамки и «Что нового»** — `Tishora.exe` открывается в собственном нативном окне без стандартной рамки, с аккуратной шапкой и кнопками окна, а страница «Что нового» простыми словами рассказывает, что изменилось в каждом выпуске. История версий ведётся в новом порядке: текущая — `0.2.3`, прежние выпуски — `0.2.2`, `0.2.1`, `0.2.0`, `0.1.x` и `0.0.x` с припиской «бета».
+- **Окно без рамки и «Что нового»** — `Tishora.exe` открывается в собственном нативном окне без стандартной рамки, с аккуратной шапкой и кнопками окна, а страница «Что нового» простыми словами рассказывает, что изменилось в каждом выпуске. История версий ведётся в новом порядке: текущая — `0.2.4`, прежние выпуски — `0.2.3`, `0.2.2`, `0.2.1`, `0.2.0`, `0.1.x` и `0.0.x` с припиской «бета».
 - **Автообновление в `Tishora.exe`** — приложение само проверяет свежий выпуск на GitHub. Когда выходит новая версия, в заголовке окна появляется кнопка **«Обновить до …»**: она скачивает `Tishora.exe`, сверяет размер, sha256 и PE-заголовок, заменяет файл и перезапускает Tishora уже в новой версии. Старые выпуски с номерами `v1.x` и `v2.0.0` игнорируются — они относятся к прошлому порядку версий.
 
 | Сейчас играет | Сервисы и интеграции |
 | --- | --- |
 | ![Сейчас играет](screenshots/nowplaying.jpg) | ![Сервисы](screenshots/integrations.jpg) |
 
-| Экран подключения | Светлая тема Minimal |
+| Экран подключения | Светлая тема |
 | --- | --- |
-| ![Экран подключения](screenshots/gate-1440.jpg) | ![Тема Minimal](screenshots/theme-minimal.jpg) |
+| ![Экран подключения](screenshots/gate-1440.jpg) | ![Светлая тема](screenshots/theme-light.jpg) |
 
 | Тема Neon | Тема Sakura |
 | --- | --- |
 | ![Тема Neon](screenshots/theme-neon.jpg) | ![Тема Sakura](screenshots/theme-sakura.jpg) |
 
-![Студия тем](screenshots/modal-theme-studio.jpg)
+![Окно «Сменить стиль»: девять тем и Liquid Glass](screenshots/modal-change-style.jpg)
 
 ## Скачать и запустить
 
@@ -176,7 +176,7 @@ rust/                      нативное приложение Tishora.exe н�
   src/api.rs               Яндекс Музыка, VK Музыка, Spotify, обновления
   src/player.rs            воспроизведение (rodio) и кэш потоков
   src/store.rs             модель данных, tishora.json, миграция из WebView2
-  src/theme.rs             восемь тем оформления
+  src/theme.rs             девять тем оформления и Liquid Glass
 assets/                    логотип и логотипы сервисов для приложения и README
 launcher.py                прошлая Python-оболочка (оставлена для истории и тестов)
 Tishora.spec                конфигурация PyInstaller прошлой сборки
@@ -231,7 +231,7 @@ git add -A; git commit -m "…"; git push
 
 # exe — вручную прикладываем к GitHub Release
 .\build.ps1
-gh release create v0.2.3 dist\Tishora.exe --latest --title "Tishora 0.2.3" --notes-file notes.md --target main
+gh release create v0.2.4 dist\Tishora.exe --latest --title "Tishora 0.2.4" --notes-file notes.md --target main
 ```
 
 Для Windows-обновлений к релизу прикладывается `Tishora.exe`; начиная с 0.2.1 к релизу дополнительно приложен `Tishora-android.apk` версии 0.2.0, чтобы ссылки сайта на `releases/latest` для Android продолжали работать.
@@ -242,4 +242,4 @@ gh release create v0.2.3 dist\Tishora.exe --latest --title "Tishora 0.2.3" --not
 
 ---
 
-**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)) and an Android app ([Tishora-android.apk](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk)). Version 0.2.3 is the current Windows release: a native Rust app (egui/eframe, no WebView2, ~9 MB) with a branded 3.4-second startup splash (fully opaque for 2.8 s, then a 0.6 s fade into the interface), reliable liked tracks (metadata stored in tishora.json, up to 600, and automatic recovery of older likes via the Yandex, VK and Spotify APIs), a frameless window, a calm minimalist interface, My Wave with background glow, VK Mix, a separate Spotify Wave, Spotify link playback without sign-in or Premium (30-second previews from public embed pages), lazy preview loading for signed-in Spotify, covers in search results, Discord Rich Presence with live status, built-in auto-updater and the new Tishora logo. Android is at 0.2.0 (Kotlin, Jetpack Compose, Media3). There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (optional built-in Client ID or your own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account or a user added to User Management). Earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the exe and [`android/`](android/) for the Android app; build with `.\build.ps1` (cargo build --release).
+**English (short):** Tishora is a calm, minimalist Russian-language music player distributed as a portable Windows executable ([Tishora.exe](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe)) and an Android app ([Tishora-android.apk](https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk)). Version 0.2.4 is the current Windows release: a native Rust app (egui/eframe, no WebView2, ~9 MB) with a reworked appearance — nine themes including strictly black-and-white Dark (default) and Light, dense panels or soft Liquid Glass for every theme, a “Change style” window in the title bar with glass tints and working Matte and Expressiveness sliders (monochrome themes stay colourless), a branded 3.4-second startup splash (fully opaque for 2.8 s, then a 0.6 s fade into the interface), reliable liked tracks (metadata stored in tishora.json, up to 600, and automatic recovery of older likes via the Yandex, VK and Spotify APIs), a frameless window, a calm minimalist interface, My Wave with background glow, VK Mix, a separate Spotify Wave, Spotify link playback without sign-in or Premium (30-second previews from public embed pages), lazy preview loading for signed-in Spotify, covers in search results, Discord Rich Presence with live status, built-in auto-updater and the new Tishora logo. Android is at 0.2.0 (Kotlin, Jetpack Compose, Media3). There is no built-in demo music: the player stays on a setup screen until at least one service is connected — Yandex Music (device-code login), VK Music (login link in the browser, then paste the link/token) or Spotify (optional built-in Client ID or your own Client ID + Authorization Code with PKCE; imports liked tracks and playlists, plays 30-second previews and offers «Открыть в Spotify» otherwise; Spotify's Personal-tier Web API requires an active Spotify Premium subscription on the app owner's account or a user added to User Management). Earlier releases are 0.1.x / 0.0.x beta (old 2.0.0 → 0.1.2-бета, 1.3.0 → 0.1.1-бета, etc.); the updater ignores legacy v1.x / v2.0.0 tags. The old Python launcher remains only as legacy. Sources: [`rust/`](rust/) for the exe and [`android/`](android/) for the Android app; build with `.\build.ps1` (cargo build --release).

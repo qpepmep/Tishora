@@ -3,9 +3,45 @@ window.TISHORA_RELEASES = {
   "schema": 1,
   "updated": "2026-12-28",
   "repo": "https://github.com/qpepmep/Tishora",
-  "latest": "0.2.3",
-  "latestTag": "v0.2.3",
+  "latest": "0.2.4",
+  "latestTag": "v0.2.4",
   "releases": [
+    {
+      "version": "0.2.4",
+      "label": "0.2.4",
+      "tag": "v0.2.4",
+      "name": "Tishora 0.2.4 — оформление: «Тёмная», «Светлая» и живой Liquid Glass",
+      "date": "2026-12-28",
+      "dateLabel": "28 декабря 2026",
+      "prerelease": false,
+      "summary": "Tishora получила переработанное оформление: «Тёмная» и «Светлая» стали отдельными строгими чёрно-белыми темами, все девять тем работают в плотном режиме и в мягком Liquid Glass, а менять тему, оттенок стекла, «Матовость» и «Выразительность» теперь удобно в окне «Сменить стиль». Android-версия остаётся на 0.2.0; APK 0.2.0 приложен к выпуску.",
+      "highlights": [
+        "Девять тем: «Тёмная» (основная, по умолчанию) и «Светлая» — строго чёрно-белые, без цветного оттенка; Aurora, Nebula, Neon, Vinyl, Sakura, Cyber и Sunset — цветные. У каждой темы своя палитра, плавное перетекание при переключении и аккуратные непрозрачные рамки. Прежняя тема Minimal при обновлении становится «Тёмной» или «Светлой» — смотря по тому, была ли включена тёмная тема; неизвестная или пустая тема сбрасывается на «Тёмную».",
+        "Кнопка «Сменить стиль» в шапке окна открывает модальное окно поверх приложения: карточки всех девяти тем с описаниями, анимированный тумблер Liquid Glass, оттенки стекла (6+5 в ряд, «Стандарт» показывает текущий акцент), ползунки «Матовость» и «Выразительность» с процентами. Окно закрывается по крестику, клику мимо или Esc и целиком помещается в окне 1240×800.",
+        "Liquid Glass для всех тем: плотный режим — ровные непрозрачные панели, мягкий Liquid Glass — полупрозрачное стекло. У цветных тем стекло тонируется выбранным оттенком, у «Тёмной» и «Светлой» остаётся чёрно-белым. «Матовость» управляет плотностью панелей и «морозной дымкой» (светлее в тёмных темах, темнее в светлых), «Выразительность» — насыщенностью оттенка стекла и акцентов, а у монохромных тем — контрастом стеклянных панелей.",
+        "Рабочие ползунки: «Матовость» и «Выразительность» теперь действительно меняют интерфейс — панели, акценты и фон перетекают вслед за движком, а значения сохраняются в tishora.json. Свотчи оттенков показывают фактический цвет при текущей выразительности.",
+        "Настройки → Оформление: секция переименована в «Тему и панели» — карточка с текущим стилем (например, «Тёмная · Liquid Glass») и кнопкой «Сменить стиль» вместо дублирующего заголовка; подсказки к ползункам объясняют, что они меняют.",
+        "Android: без изменений — версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску."
+      ],
+      "assets": [
+        {
+          "name": "Tishora.exe",
+          "platform": "windows",
+          "size": 9710080,
+          "sha256": "9e557d754b56452548c6381bf3a91990a7bbfa061cfbaab7184f6c91bdd1ede5",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+        },
+        {
+          "name": "Tishora-android.apk",
+          "platform": "android",
+          "size": 26775217,
+          "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
+          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+        }
+      ],
+      "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.4",
+      "latest": true
+    },
     {
       "version": "0.2.3",
       "label": "0.2.3",
@@ -28,18 +64,18 @@ window.TISHORA_RELEASES = {
           "platform": "windows",
           "size": 9691648,
           "sha256": "307cb176475366c8348fce0b9eca2a54fb2c6f11833d3bf620c01d670374302e",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora.exe"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.3/Tishora.exe"
         },
         {
           "name": "Tishora-android.apk",
           "platform": "android",
           "size": 26775217,
           "sha256": "9df1b351e3847a93243d7ec7164553b244a13b0f52ced05884075652ef7d62a9",
-          "url": "https://github.com/qpepmep/Tishora/releases/latest/download/Tishora-android.apk"
+          "url": "https://github.com/qpepmep/Tishora/releases/download/v0.2.3/Tishora-android.apk"
         }
       ],
       "url": "https://github.com/qpepmep/Tishora/releases/tag/v0.2.3",
-      "latest": true
+      "latest": false
     },
     {
       "version": "0.2.2",

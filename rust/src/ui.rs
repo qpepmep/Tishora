@@ -56,8 +56,22 @@ pub struct Rel {
     pub changes: &'static [&'static str],
 }
 
-/// История версий в новом порядке: текущая 0.2.3, прежние выпуски — 0.2.2, 0.2.1, 0.2.0, 0.1.x и 0.0.x с припиской «бета».
+/// История версий в новом порядке: текущая 0.2.4, прежние выпуски — 0.2.3, 0.2.2, 0.2.1, 0.2.0, 0.1.x и 0.0.x с припиской «бета».
 pub const CHANGELOG: &[Rel] = &[
+    Rel {
+        version: "0.2.4",
+        date: "28 декабря 2026",
+        title: "Оформление: «Тёмная», «Светлая» и живой Liquid Glass",
+        summary: "Tishora получила переработанное оформление: «Тёмная» и «Светлая» стали отдельными строгими чёрно-белыми темами, все девять тем работают в плотном режиме и в мягком Liquid Glass, а менять тему, оттенок стекла, «Матовость» и «Выразительность» теперь удобно в окне «Сменить стиль».",
+        changes: &[
+            "Девять тем: «Тёмная» (основная, по умолчанию) и «Светлая» — строго чёрно-белые, без цветного оттенка; Aurora, Nebula, Neon, Vinyl, Sakura, Cyber и Sunset — цветные. У каждой темы своя палитра, плавное перетекание при переключении и аккуратные непрозрачные рамки. Прежняя тема Minimal при обновлении становится «Тёмной» или «Светлой» — смотря по тому, была ли включена тёмная тема.",
+            "Кнопка «Сменить стиль» в шапке окна открывает окно выбора поверх приложения: карточки всех девяти тем с описаниями, анимированный тумблер Liquid Glass, оттенки стекла (6+5, «Стандарт» — текущий акцент), ползунки «Матовость» и «Выразительность» с процентами. Окно закрывается по крестику, клику мимо или Esc и целиком помещается в окне 1240×800.",
+            "Liquid Glass для всех тем и в обоих режимах: плотный режим — ровные непрозрачные панели, мягкий Liquid Glass — полупрозрачное стекло. У цветных тем стекло тонируется выбранным оттенком, у «Тёмной» и «Светлой» остаётся чёрно-белым. «Матовость» управляет плотностью панелей и «морозной дымкой» (светлее в тёмных темах, темнее в светлых), «Выразительность» — насыщенностью оттенка стекла и акцентов, а у монохромных тем — контрастом стеклянных панелей.",
+            "Ползунки «Матовость» и «Выразительность» теперь действительно меняют интерфейс: панели, акценты и фон перетекают вслед за движком, а значения сохраняются в tishora.json. Свотчи оттенков показывают фактический цвет при текущей выразительности.",
+            "Настройки → Оформление: секция переименована в «Тему и панели» — карточка с текущим стилем (например, «Тёмная · Liquid Glass») и кнопкой «Сменить стиль» вместо дублирующего заголовка; подсказки к ползункам объясняют, что они меняют.",
+            "Android: без изменений — версия остаётся 0.2.0, APK 0.2.0 приложен к выпуску.",
+        ],
+    },
     Rel {
         version: "0.2.3",
         date: "28 декабря 2026",
@@ -279,10 +293,7 @@ pub fn viewport_builder() -> egui::ViewportBuilder {
 }
 
 fn palette_for_state(state: &AppState) -> Palette {
-    let mut base = theme::palette(&state.theme);
-    if state.dark_mode {
-        base = theme::dark_variant(base);
-    }
+    let base = theme::palette(&state.theme);
     if state.liquid_glass {
         theme::liquid_glass(base, state.glass_color, state.glass_matte, state.glass_blur)
     } else {
@@ -292,10 +303,9 @@ fn palette_for_state(state: &AppState) -> Palette {
 
 fn palette_key(state: &AppState) -> String {
     format!(
-        "{}:{}:{}:{}:{}:{}",
+        "{}:{}:{}:{}:{}",
         state.theme,
         u8::from(state.liquid_glass),
-        u8::from(state.dark_mode),
         state.glass_color.min(10),
         state.glass_matte.min(100),
         state.glass_blur.min(100)
@@ -484,6 +494,8 @@ pub struct TishoraApp {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     logos: HashMap<&'static str, TextureHandle>,
+    /// Те же логотипы в оттенках серого — для монохромных тем.
+    logos_bw: HashMap<&'static str, TextureHandle>,
     logo_mark: TextureHandle,
     /// Пользовательская картинка фона окна и путь, для которого она загружена.
     bg_tex: Option<TextureHandle>,
@@ -566,6 +578,8 @@ pub struct TishoraApp {
     wave_queue_active: bool,
     /// Раскрыта ли панель настроек «Моей волны» / «ВК Микса» (кнопки «Изменить Волну» / «Настрой Микс»).
     wave_settings_open: bool,
+    /// Открыто ли модальное окно «Сменить стиль» с выбором темы и Liquid Glass.
+    style_window: bool,
     collapsed_playlist_groups: HashSet<&'static str>,
     /// Импульсы анимаций кнопок «назад», Play/Pause и «вперёд».
     pulse_prev: Option<Instant>,
@@ -582,6 +596,23 @@ fn tex_from_png_opts(ctx: &egui::Context, name: &str, bytes: &[u8], opts: Textur
     let (w, h) = img.dimensions();
     let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img.into_raw());
     Some(ctx.load_texture(name, ci, opts))
+}
+
+/// Чёрно-белая версия логотипа: те же альфа-канал и светотень, но без цветного тона.
+fn tex_from_png_gray(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let mut raw = img.into_raw();
+    for px in raw.chunks_exact_mut(4) {
+        let l = (0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        px[0] = l;
+        px[1] = l;
+        px[2] = l;
+    }
+    let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &raw);
+    Some(ctx.load_texture(name, ci, TextureOptions::LINEAR))
 }
 
 /// Настраивает системный материал и скругляет углы окна средствами Windows 11 (DWM).
@@ -911,6 +942,14 @@ fn smoothstep01(t: f32) -> f32 {
 /// а у нейтральных (например, «Серебро» в Liquid Glass) они подмешиваются
 /// к сине-голубым, чтобы свечение не превращалось в серое пятно.
 fn wave_glow_colors(pal: &Palette) -> (Color32, Color32, Color32) {
+    if pal.mono {
+        // Чёрно-белые темы: свечение волны — только оттенки серого.
+        return (
+            pal.accent,
+            mix(pal.accent, pal.text2, 0.65),
+            mix(pal.accent, pal.text3, 0.55),
+        );
+    }
     let chroma = |c: Color32| {
         let mx = c.r().max(c.g()).max(c.b()) as f32;
         let mn = c.r().min(c.g()).min(c.b()) as f32;
@@ -1100,7 +1139,12 @@ fn glass_backdrop(ctx: &egui::Context, pal: &Palette) {
     let rect = ctx.screen_rect();
     if rect.is_positive() && pal.dark {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(4, 6, 13, 200));
+        let fill = if pal.mono {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 208)
+        } else {
+            Color32::from_rgba_unmultiplied(4, 6, 13, 200)
+        };
+        painter.rect_filled(rect, CornerRadius::ZERO, fill);
     }
 }
 
@@ -1172,9 +1216,13 @@ impl TishoraApp {
         let (tx, rx) = mpsc::channel();
         let audio = AudioHandle::spawn();
         let mut logos = HashMap::new();
+        let mut logos_bw = HashMap::new();
         for (id, bytes) in [("yandex", LOGO_YANDEX), ("vk", LOGO_VK), ("spotify", LOGO_SPOTIFY)] {
             if let Some(t) = tex_from_png(ctx, &format!("logo-{}", id), bytes) {
                 logos.insert(id, t);
+            }
+            if let Some(t) = tex_from_png_gray(ctx, &format!("logo-{}-bw", id), bytes) {
+                logos_bw.insert(id, t);
             }
         }
         // Знак логотипа с мип-уровнями: остаётся гладким при любом размере (20–56 px).
@@ -1209,6 +1257,7 @@ impl TishoraApp {
             tx,
             rx,
             logos,
+            logos_bw,
             logo_mark,
             bg_tex: None,
             bg_tex_path: String::new(),
@@ -1274,6 +1323,7 @@ impl TishoraApp {
             vk_autoplay_on_start: false,
             wave_queue_active: false,
             wave_settings_open: false,
+            style_window: false,
             collapsed_playlist_groups: ["yandex", "vk", "spotify"].into_iter().collect(),
             pulse_prev: None,
             pulse_next: None,
@@ -3015,22 +3065,43 @@ fn load_ui_fonts(ctx: &egui::Context) {
 }
 
 fn text3(pal: &Palette) -> Color32 {
-    alpha(pal.text, 0.42)
+    pal.text3
 }
 
 fn track_col(pal: &Palette) -> Color32 {
     alpha(pal.text, 0.14)
 }
 
-fn heart_col() -> Color32 {
-    Color32::from_rgb(0xe5, 0x8b, 0x9b)
+/// Залитый сердечко-лайк: в монохромных темах — акцентный чёрный/белый,
+/// в цветных — мягкий розовый.
+fn heart_col(pal: &Palette) -> Color32 {
+    if pal.mono {
+        pal.accent
+    } else {
+        Color32::from_rgb(0xe5, 0x8b, 0x9b)
+    }
 }
 
-fn green_on() -> Color32 {
-    Color32::from_rgb(0x6f, 0xbf, 0x95)
+/// Индикатор подключённого сервиса: зелёный в цветных темах, ч/б акцент в монохромных.
+fn green_on(pal: &Palette) -> Color32 {
+    if pal.mono {
+        pal.accent
+    } else {
+        Color32::from_rgb(0x6f, 0xbf, 0x95)
+    }
 }
 
-fn prov_tint(id: &str) -> Color32 {
+fn prov_tint(pal: &Palette, id: &str) -> Color32 {
+    if pal.mono {
+        // Заглушка обложки остаётся тёмно-серой, чтобы белая буква читалась в обеих темах.
+        return hex(match id {
+            "yandex" => 0x242424,
+            "vk" => 0x1e1e1e,
+            "spotify" => 0x1a1a1a,
+            "local" => 0x2a2a2a,
+            _ => 0x202020,
+        });
+    }
     match id {
         "yandex" => hex(0x2a3b6e),
         "vk" => hex(0x6a2c4a),
@@ -3137,12 +3208,22 @@ fn fmt_time(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-fn hex_red() -> Color32 {
-    Color32::from_rgb(0xff, 0x5f, 0x6d)
+/// Ошибки и предупреждения: в цветных темах — красный/янтарный, в монохромных —
+/// только оттенки текста, чтобы не нарушать чёрно-белую палитру.
+fn hex_red(pal: &Palette) -> Color32 {
+    if pal.mono {
+        pal.text
+    } else {
+        Color32::from_rgb(0xff, 0x5f, 0x6d)
+    }
 }
 
-fn hex_amber() -> Color32 {
-    Color32::from_rgb(0xff, 0xc8, 0x6b)
+fn hex_amber(pal: &Palette) -> Color32 {
+    if pal.mono {
+        mix(pal.text, pal.text2, 0.25)
+    } else {
+        Color32::from_rgb(0xff, 0xc8, 0x6b)
+    }
 }
 
 #[repr(C)]
@@ -3237,7 +3318,9 @@ fn paint_btn(
                 Color32::TRANSPARENT,
             ),
             BK::Soft => (mix_h(pal.surface2, mix(pal.surface2, pal.text, 0.06)), pal.text, Color32::TRANSPARENT),
+            BK::VkBlue if pal.mono => (mix_h(mix(pal.accent, pal.bg, 0.12), mix(pal.accent, pal.text, 0.12)), pal.on_accent, Color32::TRANSPARENT),
             BK::VkBlue => (mix_h(hex(0x5b8def), hex(0x4a7ee3)), Color32::WHITE, Color32::TRANSPARENT),
+            BK::SpotifyGreen if pal.mono => (mix_h(mix(pal.accent, pal.bg, 0.12), mix(pal.accent, pal.text, 0.12)), pal.on_accent, Color32::TRANSPARENT),
             BK::SpotifyGreen => (mix_h(hex(0x1f9d55), hex(0x1b8a4b)), Color32::WHITE, Color32::TRANSPARENT),
         }
     };
@@ -3388,25 +3471,42 @@ fn chip_accent(p: &egui::Painter, pal: &Palette, r: Rect, label: &str, font: Fon
 /// Плоский переключатель-ползунок (вкл/выкл): вытянутая дорожка и круглый бегунок.
 /// Возвращает `true`, если состояние изменилось кликом.
 fn toggle_switch(ui: &mut Ui, id: Id, pal: &Palette, on: &mut bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    toggle_switch_sized(ui, id, pal, on, 40.0, 22.0)
+}
+
+/// Тот же переключатель произвольного размера: бегунок плавно перетекает
+/// из левого положения в правое, дорожка окрашивается акцентом.
+fn toggle_switch_sized(ui: &mut Ui, id: Id, pal: &Palette, on: &mut bool, w: f32, h: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
     if !ui.is_rect_visible(rect) {
         return false;
     }
-    let k = ui.ctx().animate_bool_with_time(id.with("anim"), *on, 0.14);
+    let k = ui.ctx().animate_bool_with_time(id.with("anim"), *on, 0.22);
+    let hv = ui.ctx().animate_bool_with_time(id.with("hov"), resp.hovered(), 0.12);
     let p = ui.painter();
+    let radius = (h * 0.5).round() as u8;
     let track_fill = mix(pal.surface3, pal.accent, k);
-    let track_stroke = mix(pal.border_strong, pal.accent, k);
+    let track_stroke = mix(mix(pal.border_strong, pal.text2, 0.22 * hv), pal.accent, k);
     p.rect(
         rect,
-        CornerRadius::same(11),
+        CornerRadius::same(radius),
         track_fill,
         Stroke::new(1.0_f32, track_stroke),
         StrokeKind::Inside,
     );
-    let cx = rect.left() + 11.0 + (rect.width() - 22.0) * k;
-    p.circle_filled(pos2(cx, rect.center().y), 7.0, mix(pal.text2, pal.on_accent, k));
+    let r = h * 0.5;
+    let cx = rect.left() + r + (rect.width() - 2.0 * r) * k;
+    let cy = rect.center().y;
+    let thumb_r = (h * 0.5 - 3.0).max(4.0);
+    if k > 0.001 {
+        p.circle_filled(pos2(cx, cy + 0.5), thumb_r + 0.6, alpha(Color32::BLACK, 0.18 * k));
+    }
+    p.circle_filled(pos2(cx, cy), thumb_r, mix(pal.text2, pal.on_accent, k));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if (k > 0.001 && k < 0.999) || (hv > 0.001 && hv < 0.999) {
+        ui.ctx().request_repaint();
     }
     if resp.clicked() {
         *on = !*on;
@@ -3684,7 +3784,7 @@ impl TishoraApp {
             // Плейлист без обложки: логотип сервиса по центру градиентной плитки.
             let s = rect.width().min(rect.height()) * 0.34;
             let lr = Rect::from_center_size(rect.center(), vec2(s, s));
-            if let Some(tex) = self.logos.get(pid).cloned() {
+            if let Some(tex) = self.logo_tex(pid).cloned() {
                 paint_tex(&p2, &tex, lr);
             } else {
                 let ls = rect.width().min(rect.height()) * 0.58;
@@ -3802,13 +3902,19 @@ impl TishoraApp {
                     let rr = ui.interact(r, Id::new(("winbtn", i)), Sense::click());
                     let hov = rr.hovered();
                     if hov {
-                        p.rect_filled(
-                            r,
-                            CornerRadius::ZERO,
-                            if *kind == "close" { Color32::from_rgb(0xd6, 0x3a, 0x45) } else { pal.surface2 },
-                        );
+                        let fill = if *kind == "close" {
+                            if pal.mono {
+                                pal.accent
+                            } else {
+                                Color32::from_rgb(0xd6, 0x3a, 0x45)
+                            }
+                        } else {
+                            pal.surface2
+                        };
+                        p.rect_filled(r, CornerRadius::ZERO, fill);
                     }
-                    let col = if hov && *kind == "close" { Color32::WHITE } else { pal.text2 };
+                    let close_fg = if pal.mono { pal.on_accent } else { Color32::WHITE };
+                    let col = if hov && *kind == "close" { close_fg } else { pal.text2 };
                     let c = r.center();
                     match *kind {
                         "min" => {
@@ -3981,7 +4087,7 @@ impl TishoraApp {
                                     if open { IC_CHEV_D } else { IC_CHEV_R },
                                     text3(&pal),
                                 );
-                                if let Some(tex) = self.logos.get(sid) {
+                                if let Some(tex) = self.logo_tex(sid) {
                                     paint_tex(
                                         &sp,
                                         tex,
@@ -4085,13 +4191,18 @@ impl TishoraApp {
             self.forward();
         }
 
-        // Правая группа: очередь и единственная кнопка «Настройки».
+        // Правая группа: очередь, заметная кнопка «Сменить стиль» и «Настройки».
         let set_label = "Настройки";
         let set_font = f_sb(12.5);
         let set_tw = text_w(ui, set_label, set_font.clone());
         let set_w = 12.0 + 14.0 + 7.0 + set_tw + 12.0;
+        let style_label = "Сменить стиль";
+        let style_font = f_sb(13.0);
+        let style_tw = text_w(ui, style_label, style_font.clone());
+        let style_w = 14.0 + 14.0 + 8.0 + style_tw + 15.0;
+        let style_h = 36.0;
         let queue_w = 32.0;
-        let right_total = queue_w + 6.0 + set_w;
+        let right_total = queue_w + 6.0 + style_w + 6.0 + set_w;
 
         // Поиск: мягкая заливка без рамки.
         let search_left = left + 30.0 * 2.0 + 14.0;
@@ -4145,8 +4256,25 @@ impl TishoraApp {
         if icon_button(ui, Id::new("tb-queue"), q_r, IC_QUEUE, 15.5, &pal, self.now_playing, true).clicked() {
             self.now_playing = true;
         }
-        // Единственная кнопка «Настройки» в приложении — шестерёнка с подписью.
-        let s_r = Rect::from_min_size(pos2(rx0 + queue_w + 6.0, cy - 16.0), vec2(set_w, 32.0));
+        // Крупная основная кнопка «Сменить стиль» открывает окно выбора темы.
+        let st_r = Rect::from_min_size(pos2(rx0 + queue_w + 6.0, cy - style_h * 0.5), vec2(style_w, style_h));
+        let st_id = Id::new("tb-style");
+        let st_resp = ui.interact(st_r, st_id, Sense::click());
+        let st_hv = ui.ctx().animate_bool_with_time(st_id.with("hv"), st_resp.hovered(), 0.14);
+        let st_fg = opaque(pal.bg);
+        let st_fill = mix(pal.text, mix(pal.text, st_fg, 0.14), st_hv);
+        p.rect_filled(st_r, CornerRadius::same(10), st_fill);
+        let st_x = st_r.left() + 14.0;
+        icon(&p, pos2(st_x + 7.0, cy), 14.5, IC_PALETTE, st_fg);
+        p.text(pos2(st_x + 22.0, cy), Align2::LEFT_CENTER, style_label, style_font, st_fg);
+        if st_resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if st_resp.clicked() {
+            self.style_window = true;
+        }
+        // Кнопка «Настройки» — шестерёнка с подписью.
+        let s_r = Rect::from_min_size(pos2(rx0 + queue_w + 6.0 + style_w + 6.0, cy - 16.0), vec2(set_w, 32.0));
         let s_id = Id::new("tb-settings");
         let s_resp = ui.interact(s_r, s_id, Sense::click());
         let s_hv = ui.ctx().animate_bool_with_time(s_id.with("hv"), s_resp.hovered(), 0.14);
@@ -4203,7 +4331,7 @@ impl TishoraApp {
                         t.title.clone(),
                         t.artist.clone(),
                         t.cover.clone(),
-                        prov_tint(&t.provider),
+                        prov_tint(&pal, &t.provider),
                         first_letter(&t.title),
                     ),
                     None => ("Tishora".to_string(), "Выберите трек".to_string(), String::new(), Color32::TRANSPARENT, "@logo".to_string()),
@@ -4236,7 +4364,7 @@ impl TishoraApp {
                         hr.center(),
                         16.0,
                         if liked { IC_HEART } else { IC_HEART_O },
-                        if liked { heart_col() } else { mix(pal.text2, pal.text, hhv) },
+                        if liked { heart_col(&pal) } else { mix(pal.text2, pal.text, hhv) },
                     );
                     if hresp.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -4430,7 +4558,7 @@ impl TishoraApp {
                             .text(format!("Загрузка… {}%", (frac * 100.0).round() as u32)),
                     );
                 } else if let Some(err) = self.update.download_error.clone() {
-                    ui.label(RichText::new(err).font(f_rg(13.0)).color(hex_red()));
+                    ui.label(RichText::new(err).font(f_rg(13.0)).color(hex_red(&pal)));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if inline_btn(ui, &pal, Id::new("upd-retry"), "Повторить", None, BK::Primary, true) {
@@ -4494,7 +4622,10 @@ impl TishoraApp {
 
 // ------------------------------------------------------------------ экраны: главная, история, плейлист
 
-fn prov_fg(id: &str) -> Color32 {
+fn prov_fg(pal: &Palette, id: &str) -> Color32 {
+    if pal.mono {
+        return hex(0xf2f2f2);
+    }
     match id {
         "yandex" => hex(0xdcc35a),
         "vk" => hex(0x7aa7f0),
@@ -4503,7 +4634,15 @@ fn prov_fg(id: &str) -> Color32 {
     }
 }
 
-fn prov_bg(id: &str) -> Color32 {
+fn prov_bg(pal: &Palette, id: &str) -> Color32 {
+    if pal.mono {
+        return hex(match id {
+            "yandex" => 0x222222,
+            "vk" => 0x1c1c1c,
+            "spotify" => 0x181818,
+            _ => 0x1e1e1e,
+        });
+    }
     match id {
         "yandex" => hex(0x242014),
         "vk" => hex(0x1b2740),
@@ -4513,15 +4652,24 @@ fn prov_bg(id: &str) -> Color32 {
 }
 
 impl TishoraApp {
+    /// Логотип сервиса: в цветных темах — фирменный, в монохромных — чёрно-белый.
+    fn logo_tex(&self, id: &str) -> Option<&TextureHandle> {
+        if self.pal.mono {
+            self.logos_bw.get(id)
+        } else {
+            self.logos.get(id)
+        }
+    }
+
     /// Плитка с логотипом сервиса: фирменный тёмный фон и белый знак по центру.
     fn logo_tile(&self, p: &egui::Painter, rect: Rect, id: &str, rad: u8, pad: f32) {
-        rrect(p, rect, rad, prov_bg(id), Color32::TRANSPARENT);
+        rrect(p, rect, rad, prov_bg(&self.pal, id), Color32::TRANSPARENT);
         let s = rect.width().min(rect.height()) * (1.0 - 2.0 * pad);
         let lr = Rect::from_center_size(rect.center(), vec2(s, s));
-        if let Some(tex) = self.logos.get(id) {
+        if let Some(tex) = self.logo_tex(id) {
             paint_tex(p, tex, lr);
         } else {
-            icon(p, rect.center(), s * 0.7, IC_NOTE, prov_fg(id));
+            icon(p, rect.center(), s * 0.7, IC_NOTE, prov_fg(&self.pal, id));
         }
     }
 
@@ -4575,7 +4723,7 @@ impl TishoraApp {
                 p.text(pos2(ix, cy), Align2::CENTER_CENTER, format!("{}", i + 1), f_sb(12.0), text3(&pal));
             }
             let cover_r = Rect::from_min_size(pos2(rect.left() + 50.0, cy - 20.0), vec2(40.0, 40.0));
-            self.draw_cover(&p, cover_r, 6, &t.cover, prov_tint(&t.provider), &first_letter(&t.title), pal.bg);
+            self.draw_cover(&p, cover_r, 6, &t.cover, prov_tint(&pal, &t.provider), &first_letter(&t.title), pal.bg);
             let tx = cover_r.right() + 10.0;
             let dur_r = heart_r.left() - 10.0;
             let show_album = w >= 760.0;
@@ -4600,7 +4748,7 @@ impl TishoraApp {
             if hov {
                 p.rect_filled(heart_r, CornerRadius::same(7), pal.surface2);
             }
-            let hcol = if liked { heart_col() } else if hov { pal.text } else { text3(&pal) };
+            let hcol = if liked { heart_col(&pal) } else if hov { pal.text } else { text3(&pal) };
             icon(&p, heart_r.center(), 15.5, if liked { IC_HEART } else { IC_HEART_O }, hcol);
             if hov {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -4634,7 +4782,7 @@ impl TishoraApp {
                         }
                         let art = Rect::from_min_size(rect.min, vec2(156.0, 156.0));
                         let p = ui.painter().clone();
-                        self.draw_cover(&p, art, 10, &t.cover, prov_tint(&t.provider), &first_letter(&t.title), pal.bg);
+                        self.draw_cover(&p, art, 10, &t.cover, prov_tint(&pal, &t.provider), &first_letter(&t.title), pal.bg);
                         let br = Rect::from_center_size(pos2(art.right() - 8.0 - 17.0, art.bottom() - 8.0 - 17.0), vec2(34.0, 34.0));
                         if resp.hovered() {
                             if !t.cover.is_empty() {
@@ -4694,7 +4842,7 @@ impl TishoraApp {
                 let p = ui.painter().clone();
                 let cov = pl.cover.clone().unwrap_or_default();
                 let label = format!("@pl:{}", pl.provider);
-                self.draw_cover(&p, art, 10, &cov, prov_tint(&pl.provider), &label, pal.bg);
+                self.draw_cover(&p, art, 10, &cov, prov_tint(&pal, &pl.provider), &label, pal.bg);
                 let play_r = Rect::from_min_size(pos2(art.right() - 8.0 - 34.0, art.bottom() - 8.0 - 34.0), vec2(34.0, 34.0));
                 let play_resp = ui.interact(play_r, cid.with("play"), Sense::click());
                 if resp.hovered() || play_resp.hovered() {
@@ -4765,7 +4913,7 @@ impl TishoraApp {
                 let sfont = f_sb(11.0);
                 let sw = text_w(ui, state_label, sfont.clone()) + 14.0 + 16.0;
                 let sr = Rect::from_center_size(pos2(r.right() - 12.0 - sw * 0.5, r.center().y), vec2(sw, 24.0));
-                let (sfill, scol) = if on { (alpha(green_on(), 0.13), green_on()) } else { (pal.surface2, pal.text2) };
+                let (sfill, scol) = if on { (alpha(green_on(&pal), 0.13), green_on(&pal)) } else { (pal.surface2, pal.text2) };
                 p.rect_filled(sr, CornerRadius::same(6), sfill);
                 icon(&p, pos2(sr.left() + 8.0, sr.center().y), 11.0, if on { IC_CHECK } else { IC_PLUG }, scol);
                 p.text(pos2(sr.left() + 17.0, sr.center().y), Align2::LEFT_CENTER, state_label, sfont, scol);
@@ -4862,7 +5010,7 @@ impl TishoraApp {
                     text3(&pal),
                 );
                 if on {
-                    icon(&p, pos2(cr.right() - 22.0, cr.center().y), 14.0, IC_CHECK, green_on());
+                    icon(&p, pos2(cr.right() - 22.0, cr.center().y), 14.0, IC_CHECK, green_on(&pal));
                 } else {
                     icon(&p, pos2(cr.right() - 22.0, cr.center().y), 12.0, IC_CHEV_R, text3(&pal));
                 }
@@ -5435,7 +5583,7 @@ impl TishoraApp {
                     );
                 }
                 let cover_r = Rect::from_min_size(pos2(r.left() + 5.0, r.center().y - 16.0), vec2(32.0, 32.0));
-                self.draw_cover(&p, cover_r, 6, &t.cover, prov_tint(&t.provider), &first_letter(&t.title), base_fill);
+                self.draw_cover(&p, cover_r, 6, &t.cover, prov_tint(&pal, &t.provider), &first_letter(&t.title), base_fill);
                 if hov > 0.05 {
                     p.rect_filled(cover_r, CornerRadius::same(6), alpha(Color32::BLACK, 0.34 * hov));
                     icon(&p, cover_r.center(), 13.0, IC_PLAY, alpha(Color32::WHITE, hov));
@@ -5533,7 +5681,7 @@ impl TishoraApp {
             return;
         }
         let pal = self.pal;
-        let dark = self.store.state.dark_mode;
+        let dark = pal.dark;
         let screen = ctx.screen_rect();
         let mut close = false;
 
@@ -6010,7 +6158,7 @@ impl TishoraApp {
                             wy += 6.0;
                             if let Some(err) = &vk_error {
                                 wy += 8.0;
-                                wy += paragraph(ui, pos2(bx + 2.0, wy), inner_w - 4.0, err, f_rg(12.0), hex_red());
+                                wy += paragraph(ui, pos2(bx + 2.0, wy), inner_w - 4.0, err, f_rg(12.0), hex_red(&pal));
                                 wy += 4.0;
                             }
                             let _ = wy;
@@ -6316,7 +6464,7 @@ impl TishoraApp {
         let art_r = Rect::from_min_size(pos2(head.left(), head.top() + 4.0), vec2(art_sz, art_sz));
         let cov = pl.cover.clone().unwrap_or_default();
         let label = format!("@pl:{}", pl.provider);
-        self.draw_cover(&p, art_r, 14, &cov, prov_tint(&pl.provider), &label, pal.bg);
+        self.draw_cover(&p, art_r, 14, &cov, prov_tint(&pal, &pl.provider), &label, pal.bg);
         let tx = art_r.right() + 26.0;
         let tw_max = (head.right() - tx).max(120.0);
         p.text(pos2(tx, head.top() + 16.0), Align2::LEFT_CENTER, format!("Плейлист · {}", prov_name(&pl.provider)), f_sb(12.5), pal.text2);
@@ -6458,7 +6606,7 @@ impl TishoraApp {
         }
         for (prov, err) in self.search.errors.clone() {
             ui.add(
-                Label::new(RichText::new(format!("{}: {}", prov_name(prov), err)).font(f_rg(13.0)).color(hex_red())).wrap(),
+                Label::new(RichText::new(format!("{}: {}", prov_name(prov), err)).font(f_rg(13.0)).color(hex_red(&pal))).wrap(),
             );
             ui.add_space(6.0);
         }
@@ -6497,7 +6645,7 @@ impl TishoraApp {
                     if resp.hovered() { ui.painter().rect_filled(r, CornerRadius::same(7), pal.surface); }
                     let cover_r = Rect::from_min_size(pos2(r.left() + 6.0, r.center().y - 15.0), vec2(30.0, 30.0));
                     let p = ui.painter().clone();
-                    self.draw_cover(&p, cover_r, 6, &item.cover, prov_tint(prov), &first_letter(&item.title), pal.bg);
+                    self.draw_cover(&p, cover_r, 6, &item.cover, prov_tint(&pal, prov), &first_letter(&item.title), pal.bg);
                     let tx = cover_r.right() + 10.0;
                     let text_w = (r.right() - 10.0 - tx).max(40.0);
                     p.text(pos2(tx, r.center().y - 7.0), Align2::LEFT_CENTER,
@@ -6871,7 +7019,7 @@ impl TishoraApp {
                 let pw = text_w(ui, status, pfont.clone()) + if pill_connected { 31.0 } else { 16.0 };
                 let pr = Rect::from_min_size(pos2(hr.right() - pw, hr.top() + 2.0), vec2(pw, 22.0));
                 let (pfill, pcol) = if pill_connected {
-                    (alpha(green_on(), 0.13), green_on())
+                    (alpha(green_on(&pal), 0.13), green_on(&pal))
                 } else {
                     (pal.surface2, pal.text2)
                 };
@@ -7117,7 +7265,7 @@ impl TishoraApp {
                                 Label::new(
                                     RichText::new("Чтобы «Волна Spotify» учитывала топ-треки, недавние прослушивания и жанры, нажмите «Войти заново» — старый токен выдан без новых доступов.")
                                         .font(f_rg(12.5))
-                                        .color(hex_amber()),
+                                        .color(hex_amber(&pal)),
                                 )
                                 .wrap(),
                             );
@@ -7265,7 +7413,7 @@ impl TishoraApp {
                                             cover_r,
                                             5,
                                             &t.cover,
-                                            prov_tint("spotify"),
+                                            prov_tint(&pal, "spotify"),
                                             &first_letter(&t.title),
                                             pal.surface2,
                                         );
@@ -7314,7 +7462,7 @@ impl TishoraApp {
                                             del_r.center(),
                                             12.0,
                                             IC_CLOSE,
-                                            if del_resp.hovered() { hex_red() } else { text3(&pal) },
+                                            if del_resp.hovered() { hex_red(&pal) } else { text3(&pal) },
                                         );
                                         if ext_resp.hovered() || del_resp.hovered() || resp.hovered() {
                                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -7337,7 +7485,7 @@ impl TishoraApp {
                 }
                 if let Some(msg) = &last_msg {
                     ui.add_space(2.0);
-                    ui.add(Label::new(RichText::new(msg).font(f_rg(12.5)).color(hex_red())).wrap());
+                    ui.add(Label::new(RichText::new(msg).font(f_rg(12.5)).color(hex_red(&pal))).wrap());
                 }
             });
 
@@ -7514,6 +7662,594 @@ impl TishoraApp {
         picked
     }
 
+    /// Модальное окно «Сменить стиль»: выбор темы, переключатель Liquid Glass
+    /// и настройки мягких панелей. Открывается поверх приложения, закрывается
+    /// крестиком, кликом по затемнению или Esc.
+    fn style_window(&mut self, ctx: &egui::Context) {
+        if !self.style_window {
+            return;
+        }
+        let pal = self.pal;
+        let screen = ctx.screen_rect();
+        let mut close = false;
+        let mut pick_theme: Option<&'static str> = None;
+        let mut toggle_glass: Option<bool> = None;
+        let mut pick_color: Option<u8> = None;
+        let mut set_matte: Option<u8> = None;
+        let mut set_blur: Option<u8> = None;
+
+        // Затемнение фона: клик мимо окна закрывает его.
+        let mut backdrop_click = false;
+        egui::Area::new(Id::new("style-backdrop"))
+            .order(Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let hit = ui.interact(screen, Id::new("style-backdrop-hit"), Sense::click());
+                let dim: f32 = if pal.dark { 0.58 } else { 0.32 };
+                ui.painter().rect_filled(
+                    screen,
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha((dim * 255.0).round() as u8),
+                );
+                if hit.clicked() {
+                    backdrop_click = true;
+                }
+            });
+        if backdrop_click || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.style_window = false;
+            return;
+        }
+
+        let theme_id = self.store.state.theme.clone();
+        let base = theme::palette(&theme_id);
+        let glass_on = self.store.state.liquid_glass;
+        let mono = base.mono;
+        let cur_color = self.store.state.glass_color.min(10);
+        let cur_matte = self.store.state.glass_matte.min(100);
+        let cur_blur = self.store.state.glass_blur.min(100);
+
+        // Плотные цвета диалога. В Liquid Glass палитра полупрозрачная, а рендерер
+        // egui высветляет полупрозрачные светлые заливки, поэтому подложки и рамки
+        // окна строятся только из непрозрачных цветов.
+        let txt = opaque(pal.text);
+        let txt2 = opaque(pal.text2);
+        let txt3 = opaque(pal.text3);
+        let dlg_bg = mix(opaque(pal.surface2), opaque(pal.bg), 0.12);
+        let sec_bg = mix(dlg_bg, txt, 0.032);
+        let inset_bg = mix(dlg_bg, txt, 0.055);
+        let hair = mix(dlg_bg, txt, 0.11);
+
+        let win_w = (screen.width() - 48.0).clamp(360.0, 680.0);
+        let pad = 22.0;
+        // Внутренняя ширина: минус поля и hairline-рамка окна (1 px с каждой стороны).
+        let inner_w = win_w - pad * 2.0 - 2.0;
+        let max_scroll_h = (screen.height() - 128.0).clamp(240.0, 760.0);
+
+        egui::Window::new("style-window")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .movable(false)
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(win_w)
+            .max_width(win_w)
+            // Стартовый размер с запасом по высоте: окно само сожмётся под контент,
+            // а ScrollArea внутри получит достаточно места для измерения.
+            .default_size(vec2(win_w, (screen.height() - 80.0).max(280.0)))
+            .frame(
+                Frame::new()
+                    .fill(dlg_bg)
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(Margin::same(22))
+                    .stroke(Stroke::new(1.0_f32, pal.border_strong)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                ui.visuals_mut().clip_rect_margin = 0.0;
+                ui.set_width(inner_w);
+                let p = ui.painter().clone();
+
+                // ---------- Шапка окна
+                let (head, _) = ui.allocate_exact_size(vec2(inner_w, 50.0), Sense::hover());
+                let hx = head.left();
+                let hy = head.top();
+                p.text(pos2(hx, hy + 12.0), Align2::LEFT_CENTER, "Сменить стиль", f_bold(19.0), txt);
+                p.text(
+                    pos2(hx, hy + 33.0),
+                    Align2::LEFT_CENTER,
+                    "Тема оформления, Liquid Glass и мягкие панели",
+                    f_rg(12.5),
+                    txt2,
+                );
+                let close_r = Rect::from_min_size(pos2(head.right() - 32.0, hy + 2.0), vec2(32.0, 32.0));
+                let close_resp = ui.interact(close_r, Id::new("style-close"), Sense::click());
+                let chov = ctx.animate_bool_with_time(Id::new("style-close-hv"), close_resp.hovered(), 0.12);
+                if chov > 0.01 {
+                    p.rect_filled(close_r, CornerRadius::same(16), mix(dlg_bg, txt, 0.07 * chov));
+                }
+                icon(&p, close_r.center(), 15.0, IC_CLOSE, mix(txt2, txt, chov));
+                if close_resp.hovered() {
+                    ctx.set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if close_resp.clicked() {
+                    close = true;
+                }
+                let div_y = hy + 50.0;
+                p.line_segment(
+                    [pos2(hx, div_y), pos2(head.right(), div_y)],
+                    Stroke::new(1.0_f32, hair),
+                );
+
+                // ---------- Содержимое окна
+                ScrollArea::vertical()
+                    .id_salt("style-window-scroll")
+                    .max_height(max_scroll_h)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w);
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        ui.add_space(12.0);
+
+                        // ---- Тема: заголовок раздела и текущий выбор
+                        let cur = THEMES
+                            .iter()
+                            .find(|(id, _, _)| *id == theme_id)
+                            .copied()
+                            .unwrap_or(THEMES[0]);
+                        let (lbl_r, _) = ui.allocate_exact_size(vec2(inner_w, 18.0), Sense::hover());
+                        let lp = ui.painter().clone();
+                        lp.text(
+                            pos2(lbl_r.left() + 2.0, lbl_r.center().y),
+                            Align2::LEFT_CENTER,
+                            "Тема",
+                            f_sb(11.5),
+                            txt2,
+                        );
+                        lp.text(
+                            pos2(lbl_r.right() - 2.0, lbl_r.center().y),
+                            Align2::RIGHT_CENTER,
+                            format!("{} · {}", cur.1, cur.2),
+                            f_rg(11.5),
+                            txt3,
+                        );
+                        ui.add_space(6.0);
+
+                        // ---- Сетка карточек тем (3 колонки в широком окне, 2 в узком)
+                        let gap = 8.0;
+                        let cols: usize = if inner_w >= 500.0 { 3 } else { 2 };
+                        let cw = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
+                        let ch = 88.0;
+                        let rows = (THEMES.len() + cols - 1) / cols;
+                        let grid_h = rows as f32 * ch + rows.saturating_sub(1) as f32 * gap;
+                        let (grid, _) = ui.allocate_exact_size(vec2(inner_w, grid_h), Sense::hover());
+                        let gp = ui.painter().clone();
+                        for (i, (id, name, _desc)) in THEMES.iter().enumerate() {
+                            let col = i % cols;
+                            let row = i / cols;
+                            let r = Rect::from_min_size(
+                                pos2(
+                                    grid.left() + col as f32 * (cw + gap),
+                                    grid.top() + row as f32 * (ch + gap),
+                                ),
+                                vec2(cw, ch),
+                            );
+                            let resp = ui.interact(r, Id::new(("style-card", *id)), Sense::click());
+                            let hv = ui
+                                .ctx()
+                                .animate_bool_with_time(Id::new(("style-card-hv", *id)), resp.hovered(), 0.14);
+                            let selected = theme_id == *id;
+                            let tp = theme::palette(id);
+                            let border = if selected { tp.accent } else { mix(tp.border, tp.border_strong, hv) };
+                            let fill = mix(tp.bg, tp.text, 0.035 * hv);
+                            gp.rect(
+                                r,
+                                CornerRadius::same(12),
+                                fill,
+                                Stroke::new(if selected { 1.8 } else { 1.0_f32 }, border),
+                                StrokeKind::Inside,
+                            );
+                            // Миниатюра окна: шапка, строка заголовка и дорожка плеера.
+                            let mw = Rect::from_min_size(
+                                pos2(r.left() + 10.0, r.top() + 8.0),
+                                vec2(r.width() - 20.0, 40.0),
+                            );
+                            gp.rect(
+                                mw,
+                                CornerRadius::same(7),
+                                tp.surface,
+                                Stroke::new(1.0_f32, tp.border),
+                                StrokeKind::Inside,
+                            );
+                            gp.circle_filled(pos2(mw.left() + 11.0, mw.top() + 10.5), 2.6, tp.accent);
+                            gp.rect_filled(
+                                Rect::from_min_size(pos2(mw.left() + 18.0, mw.top() + 8.0), vec2(26.0, 5.0)),
+                                CornerRadius::same(2),
+                                tp.text2,
+                            );
+                            gp.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(mw.left() + 10.0, mw.top() + 19.0),
+                                    vec2((mw.width() * 0.46).clamp(28.0, 120.0), 6.5),
+                                ),
+                                CornerRadius::same(3),
+                                tp.text,
+                            );
+                            let track_w = (mw.width() - 20.0).max(10.0);
+                            gp.rect_filled(
+                                Rect::from_min_size(pos2(mw.left() + 10.0, mw.top() + 31.0), vec2(track_w, 4.0)),
+                                CornerRadius::same(2),
+                                tp.track,
+                            );
+                            gp.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(mw.left() + 10.0, mw.top() + 31.0),
+                                    vec2(track_w * 0.58, 4.0),
+                                ),
+                                CornerRadius::same(2),
+                                tp.accent,
+                            );
+                            // Название и тип темы
+                            let name_font = f_sb(13.0);
+                            let kind = if tp.dark { "Тёмная" } else { "Светлая" };
+                            let name_fit = ellipsize(ui, name, &name_font, (r.width() - 24.0 - 52.0).max(30.0));
+                            gp.text(
+                                pos2(r.left() + 12.0, r.bottom() - 16.0),
+                                Align2::LEFT_CENTER,
+                                name_fit,
+                                name_font,
+                                tp.text,
+                            );
+                            gp.text(
+                                pos2(r.right() - 12.0, r.bottom() - 16.0),
+                                Align2::RIGHT_CENTER,
+                                kind,
+                                f_rg(11.0),
+                                tp.text2,
+                            );
+                            if selected {
+                                let c = pos2(r.right() - 16.0, r.top() + 16.0);
+                                gp.circle_filled(c, 9.5, tp.surface);
+                                gp.circle_filled(c, 7.5, tp.accent);
+                                icon(&gp, c, 8.5, IC_CHECK, tp.on_accent);
+                            }
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() && !selected {
+                                pick_theme = Some(id);
+                            }
+                        }
+
+                        // ---- Liquid Glass и его настройки
+                        ui.add_space(12.0);
+                        let lg_pad = 14.0;
+                        let pw = inner_w - lg_pad * 2.0;
+                        Frame::new()
+                            .fill(sec_bg)
+                            .corner_radius(CornerRadius::same(14))
+                            .inner_margin(Margin::same(14))
+                            .stroke(Stroke::new(1.0_f32, hair))
+                            .show(ui, |ui| {
+                                ui.set_width(pw);
+                                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Liquid Glass").font(f_sb(15.0)).color(txt));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let mut on = glass_on;
+                                        let clicked = toggle_switch_sized(
+                                            ui,
+                                            Id::new("style-glass-toggle"),
+                                            &pal,
+                                            &mut on,
+                                            48.0,
+                                            26.0,
+                                        );
+                                        if clicked || on != glass_on {
+                                            toggle_glass = Some(on);
+                                        }
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            RichText::new(if glass_on { "Вкл" } else { "Выкл" })
+                                                .font(f_sb(12.0))
+                                                .color(if glass_on { txt } else { txt2 }),
+                                        );
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(
+                                            "Мягкие полупрозрачные панели, сквозь которые виден фон окна. Сочетаются с картинкой на фоне и работают во всех темах.",
+                                        )
+                                        .font(f_rg(12.0))
+                                        .color(txt2),
+                                    )
+                                    .wrap(),
+                                );
+
+                                if glass_on {
+                                    ui.add_space(10.0);
+                                    let (sep_r, _) = ui.allocate_exact_size(vec2(pw, 1.0), Sense::hover());
+                                    ui.painter().rect_filled(sep_r, CornerRadius::ZERO, hair);
+                                    ui.add_space(10.0);
+
+                                    if mono {
+                                        // Чёрно-белым темам цветной оттенок стекла не положен.
+                                        Frame::new()
+                                            .fill(inset_bg)
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::same(11))
+                                            .stroke(Stroke::new(1.0_f32, mix(inset_bg, txt, 0.07)))
+                                            .show(ui, |ui| {
+                                                ui.set_width(pw - 22.0);
+                                                ui.spacing_mut().item_spacing = vec2(0.0, 3.0);
+                                                ui.label(
+                                                    RichText::new("Чёрно-белое стекло")
+                                                        .font(f_sb(12.5))
+                                                        .color(txt),
+                                                );
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(
+                                                            "«Тёмная» и «Светлая» остаются строго чёрно-белыми: стекло получает нейтральные серые панели и чёрно-белый акцент, без цветного оттенка.",
+                                                        )
+                                                        .font(f_rg(11.5))
+                                                        .color(txt2),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                        ui.add_space(10.0);
+                                    } else {
+                                        ui.label(
+                                            RichText::new("Оттенок стекла").font(f_sb(12.5)).color(txt),
+                                        );
+                                        ui.add_space(5.0);
+                                        let chip_gap = 6.0;
+                                        let chip_h = 28.0;
+                                        // В широком окне — по шесть оттенков в ряд (6 + 5),
+                                        // чтобы «Стандарт» не оставался один на третьей строке.
+                                        let chip_cols: f32 = if pw >= 560.0 { 6.0 } else { 5.0 };
+                                        let chip_w = ((pw - (chip_cols - 1.0) * chip_gap) / chip_cols)
+                                            .clamp(86.0, 116.0);
+                                        // Точка «Стандарта» показывает фактический акцент
+                                        // при текущей выразительности.
+                                        let std_dot = theme::liquid_glass(base, 10, 0, cur_blur).accent;
+                                        let swatch = |ui: &mut Ui,
+                                                      index: u8,
+                                                      name: &str,
+                                                      color: Color32,
+                                                      selected: bool|
+                                         -> bool {
+                                            let (rect, response) =
+                                                ui.allocate_exact_size(vec2(chip_w, chip_h), Sense::click());
+                                            if !ui.is_rect_visible(rect) {
+                                                return false;
+                                            }
+                                            let hv = ui.ctx().animate_bool_with_time(
+                                                Id::new(("style-swatch-hv", index)),
+                                                response.hovered(),
+                                                0.14,
+                                            );
+                                            let painter = ui.painter().clone();
+                                            let strong = if pal.dark {
+                                                color
+                                            } else {
+                                                theme::readable_accent(color, txt)
+                                            };
+                                            let fill = if selected {
+                                                mix(sec_bg, strong, if pal.dark { 0.20 } else { 0.14 })
+                                            } else {
+                                                mix(sec_bg, txt, 0.05 * hv)
+                                            };
+                                            painter.rect_filled(rect, CornerRadius::same(8), fill);
+                                            let stroke = if selected {
+                                                mix(sec_bg, strong, 0.85)
+                                            } else {
+                                                mix(sec_bg, txt, 0.10 + 0.07 * hv)
+                                            };
+                                            painter.rect(
+                                                rect,
+                                                CornerRadius::same(8),
+                                                Color32::TRANSPARENT,
+                                                Stroke::new(1.0_f32, stroke),
+                                                StrokeKind::Inside,
+                                            );
+                                            painter.circle_filled(
+                                                pos2(rect.left() + 14.0, rect.center().y),
+                                                5.0,
+                                                color,
+                                            );
+                                            painter.text(
+                                                pos2(rect.left() + 25.0, rect.center().y),
+                                                Align2::LEFT_CENTER,
+                                                name,
+                                                f_sb(11.5),
+                                                if selected { txt } else { txt2 },
+                                            );
+                                            if selected {
+                                                icon(
+                                                    &painter,
+                                                    pos2(rect.right() - 12.0, rect.center().y),
+                                                    10.0,
+                                                    IC_CHECK,
+                                                    strong,
+                                                );
+                                            }
+                                            if response.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            response.clicked() && !selected
+                                        };
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = vec2(chip_gap, 5.0);
+                                            for (index, (name, value)) in theme::GLASS_SWATCHES.iter().enumerate() {
+                                                let idx = index as u8;
+                                                let selected = cur_color == idx;
+                                                let color = theme::hex(*value);
+                                                if swatch(ui, idx, name, color, selected) {
+                                                    pick_color = Some(idx);
+                                                }
+                                            }
+                                            let selected = cur_color >= 10;
+                                            if swatch(ui, 10, "Стандарт", std_dot, selected) {
+                                                pick_color = Some(10);
+                                            }
+                                        });
+                                        ui.add_space(10.0);
+                                    }
+
+                                    // Ползунки: в широком окне — в два столбца, в узком — друг под другом.
+                                    // Раскладка ручная: каждый столбец рисуется в своём прямоугольнике
+                                    // и не может растянуть окно.
+                                    let two_cols = pw >= 360.0;
+                                    let col_w = if two_cols { (pw - 14.0) / 2.0 } else { pw };
+                                    let row_h = 74.0;
+                                    let total_h = if two_cols { row_h } else { row_h * 2.0 + 10.0 };
+                                    let (sliders_r, _) =
+                                        ui.allocate_exact_size(vec2(pw, total_h), Sense::hover());
+                                    let sp = ui.painter().clone();
+                                    let draw_slider_col =
+                                        |ui: &mut Ui,
+                                         col: Rect,
+                                         label: &str,
+                                         value: u8,
+                                         salt: &str,
+                                         hint: &str|
+                                         -> u8 {
+                                            let x0 = col.left();
+                                            let w = col.width();
+                                            sp.text(
+                                                pos2(x0, col.top() + 9.0),
+                                                Align2::LEFT_CENTER,
+                                                label,
+                                                f_sb(12.5),
+                                                txt,
+                                            );
+                                            sp.text(
+                                                pos2(x0 + w, col.top() + 9.0),
+                                                Align2::RIGHT_CENTER,
+                                                format!("{}%", value),
+                                                f_sb(12.0),
+                                                pal.accent,
+                                            );
+                                            let srect = Rect::from_min_size(
+                                                pos2(x0, col.top() + 22.0),
+                                                vec2(w, 22.0),
+                                            );
+                                            let (resp, frac) = draw_slider(
+                                                ui,
+                                                &pal,
+                                                Id::new(salt),
+                                                srect,
+                                                value as f32 / 100.0,
+                                                true,
+                                            );
+                                            let mut out = value;
+                                            if resp.dragged() || resp.drag_stopped() || resp.clicked() {
+                                                out = (frac * 100.0).round().clamp(0.0, 100.0) as u8;
+                                            }
+                                            let gal = sp.layout(hint.to_string(), f_rg(11.0), txt2, w);
+                                            sp.galley(pos2(x0, col.top() + 50.0), gal, txt2);
+                                            out
+                                        };
+                                    let c1 = Rect::from_min_size(sliders_r.left_top(), vec2(col_w, row_h));
+                                    let c2 = if two_cols {
+                                        Rect::from_min_size(
+                                            pos2(sliders_r.left() + col_w + 14.0, sliders_r.top()),
+                                            vec2(col_w, row_h),
+                                        )
+                                    } else {
+                                        Rect::from_min_size(
+                                            pos2(sliders_r.left(), sliders_r.top() + row_h + 10.0),
+                                            vec2(col_w, row_h),
+                                        )
+                                    };
+                                    let m = draw_slider_col(
+                                        ui,
+                                        c1,
+                                        "Матовость",
+                                        cur_matte,
+                                        "style-glass-matte",
+                                        "Плотнее и матовее панели — фон меньше просвечивает.",
+                                    );
+                                    if m != cur_matte {
+                                        set_matte = Some(m);
+                                    }
+                                    let express_hint = if mono {
+                                        "Контрастнее стеклянные панели — без цветного оттенка."
+                                    } else {
+                                        "Насыщеннее оттенок стекла и акцентов."
+                                    };
+                                    let b = draw_slider_col(
+                                        ui,
+                                        c2,
+                                        "Выразительность",
+                                        cur_blur,
+                                        "style-glass-blur",
+                                        express_hint,
+                                    );
+                                    if b != cur_blur {
+                                        set_blur = Some(b);
+                                    }
+                                }
+                            });
+
+                        ui.add_space(10.0);
+                        let (note_r, _) = ui.allocate_exact_size(vec2(inner_w, 16.0), Sense::hover());
+                        ui.painter().text(
+                            pos2(note_r.center().x, note_r.center().y),
+                            Align2::CENTER_CENTER,
+                            "Изменения применяются сразу и сохраняются автоматически",
+                            f_rg(11.0),
+                            txt3,
+                        );
+                        ui.add_space(2.0);
+                    });
+            });
+
+        if close {
+            self.style_window = false;
+        }
+        let mut changed = false;
+        if let Some(id) = pick_theme {
+            if self.store.state.theme != id {
+                self.store.state.theme = id.to_string();
+                changed = true;
+            }
+        }
+        if let Some(on) = toggle_glass {
+            if self.store.state.liquid_glass != on {
+                self.store.state.liquid_glass = on;
+                changed = true;
+            }
+        }
+        if let Some(c) = pick_color {
+            if self.store.state.glass_color != c {
+                self.store.state.glass_color = c;
+                changed = true;
+            }
+        }
+        if let Some(m) = set_matte {
+            if self.store.state.glass_matte != m {
+                self.store.state.glass_matte = m;
+                changed = true;
+            }
+        }
+        if let Some(b) = set_blur {
+            if self.store.state.glass_blur != b {
+                self.store.state.glass_blur = b;
+                changed = true;
+            }
+        }
+        if changed {
+            self.store.save();
+            ctx.request_repaint();
+        }
+    }
+
+
     fn settings_tabs(&mut self, ui: &mut Ui) {
         let labels: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.label()).collect();
         let glyphs: Vec<&str> = SettingsTab::ALL.iter().map(|t| t.glyph()).collect();
@@ -7535,7 +8271,7 @@ impl TishoraApp {
     fn view_settings(&mut self, ui: &mut Ui) {
         let pal = self.pal;
         let sub = match self.settings_tab {
-            SettingsTab::Appearance => "Темы, фон окна, оформление панелей и Discord Rich Presence",
+            SettingsTab::Appearance => "Тема оформления, фон окна и Discord Rich Presence",
             SettingsTab::Integrations => "Яндекс Музыка, VK Музыка и Spotify — подключение и синхронизация",
             SettingsTab::Updates => "Проверка обновлений и история версий Tishora",
             SettingsTab::About => "Где хранятся данные, и информация о приложении",
@@ -7555,212 +8291,111 @@ impl TishoraApp {
         let pal = self.pal;
         let mut bg_changed = false;
 
-        // ---------------- Тема
-        section_head(ui, &pal, "Тема", Some("Восемь спокойных палитр — применяется сразу"), None);
-        let gap = 10.0;
-        let card_w = ((ui.available_width() - gap * 3.0) / 4.0).max(128.0);
-        let card_h = 74.0;
-        for chunk in THEMES.chunks(4) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (id, name) in chunk {
-                    let tp = theme::palette(id);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(card_w, card_h), Sense::click());
-                    if !ui.is_rect_visible(rect) {
-                        continue;
-                    }
-                    let selected = self.store.state.theme == *id;
-                    let hv = ui
-                        .ctx()
-                        .animate_bool_with_time(Id::new(("theme-card-hv", id)), resp.hovered(), 0.14);
-                    let p = ui.painter().clone();
-                    let border = if selected {
-                        tp.accent
-                    } else {
-                        mix(tp.border, tp.border_strong, hv)
-                    };
-                    p.rect(
-                        rect,
-                        CornerRadius::same(10),
-                        tp.bg,
-                        Stroke::new(if selected { 1.6 } else { 1.0_f32 }, border),
-                        StrokeKind::Inside,
-                    );
-                    let name_fit = ellipsize(ui, name, &f_sb(13.0), (rect.width() - 64.0).max(40.0));
-                    p.text(pos2(rect.left() + 13.0, rect.top() + 23.0), Align2::LEFT_CENTER, name_fit, f_sb(13.0), tp.text);
-                    let kind = if tp.dark { "Тёмная" } else { "Светлая" };
-                    p.text(
-                        pos2(rect.left() + 13.0, rect.top() + 45.0),
-                        Align2::LEFT_CENTER,
-                        kind,
-                        f_rg(11.0),
-                        if tp.dark { alpha(tp.text, 0.5) } else { tp.text2 },
-                    );
-                    // Три точки-образца палитры — в правом нижнем углу, чтобы не теснить подпись.
-                    for (k, col) in [tp.accent, tp.accent2, alpha(tp.text, 0.45)].iter().enumerate() {
-                        p.circle_filled(
-                            pos2(rect.right() - 15.0 - (2 - k) as f32 * 11.0, rect.bottom() - 15.0),
-                            3.3,
-                            *col,
-                        );
-                    }
-                    if selected {
-                        let c = pos2(rect.right() - 16.0, rect.top() + 17.0);
-                        p.circle_filled(c, 8.0, tp.accent);
-                        icon(&p, c, 9.0, IC_CHECK, tp.on_accent);
-                    }
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() && !selected {
-                        self.store.state.theme = id.to_string();
-                        self.store.save();
-                    }
-                }
-            });
-            ui.add_space(10.0);
-        }
-
-        // ---------------- Стиль панелей
-        ui.add_space(6.0);
+        // ---------------- Оформление: сводка текущего стиля и вход в окно «Сменить стиль»
+        let theme_id = self.store.state.theme.clone();
+        let base = theme::palette(&theme_id);
+        let cur = THEMES
+            .iter()
+            .find(|(id, _, _)| *id == theme_id)
+            .copied()
+            .unwrap_or(THEMES[0]);
+        let style_name = if self.store.state.liquid_glass { "Liquid Glass" } else { "Плотные панели" };
+        let heading = format!("{} · {}", cur.1, style_name);
+        let detail = if self.store.state.liquid_glass && !base.mono {
+            let tint = theme::GLASS_SWATCHES
+                .get(self.store.state.glass_color.min(10) as usize)
+                .map(|(n, _)| *n)
+                .unwrap_or("акцент темы");
+            format!("{}. Мягкие полупрозрачные панели, оттенок стекла — {}.", cur.2, tint)
+        } else if self.store.state.liquid_glass {
+            format!(
+                "{}. Мягкие нейтральные панели без цветного оттенка: тема остаётся чёрно-белой.",
+                cur.2
+            )
+        } else {
+            format!("{}. Ровные непрозрачные панели без просвечивания фона.", cur.2)
+        };
+        section_head(
+            ui,
+            &pal,
+            "Тема и панели",
+            Some("Текущий стиль и переход к смене темы"),
+            None,
+        );
         glass_card(ui, &pal, 14, 0.0, 18, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            ui.label(RichText::new("Стиль панелей").font(f_sb(15.5)).color(pal.text));
-            ui.add(
-                Label::new(
-                    RichText::new(
-                        "«Плотные» — ровные непрозрачные поверхности. «Мягкие» (Liquid Glass) слегка пропускают фон окна и хорошо смотрятся вместе с картинкой на фоне.",
-                    )
-                    .font(f_rg(12.5))
-                    .color(pal.text2),
-                )
-                .wrap(),
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let w = ui.available_width();
+            let (row, _) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
+            let p = ui.painter().clone();
+            // Мини-превью текущей темы: фон, панель, акцент и дорожка.
+            let prev = Rect::from_min_size(pos2(row.left(), row.center().y - 27.0), vec2(78.0, 54.0));
+            p.rect(
+                prev,
+                CornerRadius::same(10),
+                base.bg,
+                Stroke::new(1.0_f32, base.border),
+                StrokeKind::Inside,
             );
-            ui.add_space(2.0);
-            let style_labels = ["Плотные", "Мягкие · Liquid Glass"];
-            let style_active = usize::from(self.store.state.liquid_glass);
-            if let Some(i) = Self::glass_segments(ui, &pal, "style-seg", &style_labels, None, style_active, 440.0) {
-                self.store.state.liquid_glass = i == 1;
-                self.store.save();
-            }
-            ui.add_space(2.0);
-            let dark_changed = ui.checkbox(
-                &mut self.store.state.dark_mode,
-                RichText::new("Тёмная тема").font(f_rg(12.5)).color(pal.text),
+            let inner = Rect::from_min_size(
+                pos2(prev.left() + 8.0, prev.top() + 8.0),
+                vec2(prev.width() - 16.0, prev.height() - 16.0),
             );
-            if dark_changed.changed() {
-                self.store.save();
+            p.rect(
+                inner,
+                CornerRadius::same(6),
+                base.surface,
+                Stroke::new(1.0_f32, base.border),
+                StrokeKind::Inside,
+            );
+            p.circle_filled(pos2(inner.left() + 9.0, inner.top() + 9.0), 3.0, base.accent);
+            p.rect_filled(
+                Rect::from_min_size(pos2(inner.left() + 16.0, inner.top() + 6.5), vec2(20.0, 5.0)),
+                CornerRadius::same(2),
+                base.text2,
+            );
+            let ptw = (inner.width() - 16.0).max(8.0);
+            p.rect_filled(
+                Rect::from_min_size(pos2(inner.left() + 8.0, inner.bottom() - 11.0), vec2(ptw, 4.0)),
+                CornerRadius::same(2),
+                base.track,
+            );
+            p.rect_filled(
+                Rect::from_min_size(pos2(inner.left() + 8.0, inner.bottom() - 11.0), vec2(ptw * 0.55, 4.0)),
+                CornerRadius::same(2),
+                base.accent,
+            );
+            // Кнопка открытия окна стилей — справа.
+            let bf = f_sb(13.0);
+            let bw = text_w(ui, "Сменить стиль", bf) + 22.0 + 32.0;
+            let brect = Rect::from_min_size(pos2(row.right() - bw, row.center().y - 17.0), vec2(bw, 34.0));
+            if paint_btn(
+                ui,
+                &pal,
+                Id::new("open-style-window"),
+                brect,
+                "Сменить стиль",
+                Some(IC_PALETTE),
+                BK::Primary,
+                true,
+                13.0,
+                8,
+            )
+            .clicked()
+            {
+                self.style_window = true;
             }
-            if self.store.state.liquid_glass {
-                ui.add_space(6.0);
-                ui.label(RichText::new("Оттенок стекла").font(f_sb(12.5)).color(pal.text));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    let swatch = |ui: &mut Ui, index: usize, name: &str, color: Color32, selected: bool| -> bool {
-                        let (rect, response) = ui.allocate_exact_size(vec2(110.0, 32.0), Sense::click());
-                        if !ui.is_rect_visible(rect) {
-                            return false;
-                        }
-                        let hv = ui
-                            .ctx()
-                            .animate_bool_with_time(Id::new(("glass-swatch-hv", index)), response.hovered(), 0.14);
-                        let painter = ui.painter().clone();
-                        let fill = if selected {
-                            alpha(color, 0.10)
-                        } else {
-                            mix(Color32::TRANSPARENT, alpha(pal.text, 0.015), hv)
-                        };
-                        painter.rect_filled(rect, CornerRadius::same(8), fill);
-                        let stroke = if selected {
-                            alpha(color, 0.70)
-                        } else {
-                            mix(pal.border, alpha(pal.text, 0.06), hv)
-                        };
-                        painter.rect(
-                            rect,
-                            CornerRadius::same(8),
-                            Color32::TRANSPARENT,
-                            Stroke::new(1.0_f32, stroke),
-                            StrokeKind::Inside,
-                        );
-                        painter.circle_filled(pos2(rect.left() + 15.0, rect.center().y), 5.5, color);
-                        painter.text(
-                            pos2(rect.left() + 27.0, rect.center().y),
-                            Align2::LEFT_CENTER,
-                            name,
-                            f_sb(12.0),
-                            if selected { pal.text } else { pal.text2 },
-                        );
-                        if selected {
-                            icon(&painter, pos2(rect.right() - 13.0, rect.center().y), 10.0, IC_CHECK, pal.text);
-                        }
-                        if response.hovered() {
-                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                        }
-                        response.clicked() && !selected
-                    };
-                    for (index, (name, value)) in theme::GLASS_SWATCHES.iter().enumerate() {
-                        let selected = self.store.state.glass_color as usize == index;
-                        let color = theme::hex(*value);
-                        if swatch(ui, index, name, color, selected) {
-                            self.store.state.glass_color = index as u8;
-                            self.store.save();
-                        }
-                    }
-                    let selected = self.store.state.glass_color >= 10;
-                    let color = theme::palette(&self.store.state.theme).accent;
-                    if swatch(ui, 10, "Стандарт", color, selected) {
-                        self.store.state.glass_color = 10;
-                        self.store.save();
-                    }
-                });
-                let slider_row = |ui: &mut Ui, pal: &Palette, label: &str, value: u8, salt: &str, hint: &str| -> u8 {
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(label).font(f_sb(12.5)).color(pal.text));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{}%", value)).font(f_sb(12.0)).color(pal.accent));
-                        });
-                    });
-                    let rect = ui.allocate_space(vec2(ui.available_width(), 22.0)).1;
-                    let (response, new_frac) = draw_slider(ui, pal, Id::new(salt), rect, value as f32 / 100.0, true);
-                    let mut out = value;
-                    if response.dragged() || response.drag_stopped() || response.clicked() {
-                        out = (new_frac * 100.0).round() as u8;
-                    }
-                    ui.label(RichText::new(hint).font(f_rg(11.5)).color(pal.text2));
-                    out
-                };
-                let old_matte = self.store.state.glass_matte;
-                let new_matte = slider_row(
-                    ui,
-                    &pal,
-                    "Матовость",
-                    old_matte,
-                    "glass-matte-slider",
-                    "Чем выше значение, тем плотнее панели и меньше сквозь них виден фон.",
-                );
-                if new_matte != old_matte {
-                    self.store.state.glass_matte = new_matte;
-                    self.store.save();
-                }
-                let old_blur = self.store.state.glass_blur;
-                let new_blur = slider_row(
-                    ui,
-                    &pal,
-                    "Выразительность",
-                    old_blur,
-                    "glass-blur-slider",
-                    "Насколько сильно фон просвечивает через мягкие панели.",
-                );
-                if new_blur != old_blur {
-                    self.store.state.glass_blur = new_blur;
-                    self.store.save();
-                }
-            }
+            // Заголовок и пояснение между превью и кнопкой.
+            let tx = prev.right() + 16.0;
+            let tw = (brect.left() - 16.0 - tx).max(120.0);
+            let head_font = f_sb(15.5);
+            let head_fit = ellipsize(ui, &heading, &head_font, tw);
+            p.text(pos2(tx, row.center().y - 13.0), Align2::LEFT_CENTER, head_fit, head_font, pal.text);
+            let dgal = p.layout(detail.clone(), f_rg(12.0), pal.text2, tw);
+            let dh = dgal.size().y;
+            let dy = (row.center().y + 3.0 - (dh - 16.0) * 0.5).min(row.bottom() - dh - 1.0);
+            p.galley(pos2(tx, dy), dgal, pal.text2);
         });
         ui.add_space(14.0);
-
         // ---------------- Фон окна
         glass_card(ui, &pal, 14, 0.0, 18, |ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -7871,7 +8506,7 @@ impl TishoraApp {
                 ui.label(
                     RichText::new(&self.bg_tex_error)
                         .font(f_rg(12.0))
-                        .color(Color32::from_rgb(0xe6, 0x8a, 0x8a)),
+                        .color(hex_red(&pal)),
                 );
             }
 
@@ -7929,7 +8564,7 @@ impl TishoraApp {
                     _ => status.text_ru(),
                 };
                 let color = if status.is_problem() {
-                    hex_red()
+                    hex_red(&pal)
                 } else if status.is_connected() {
                     pal.accent
                 } else {
@@ -8196,7 +8831,7 @@ impl TishoraApp {
         let (cov_url, tint, label, album, prov) = match &track {
             Some(t) => (
                 t.cover.clone(),
-                prov_tint(&t.provider),
+                prov_tint(&pal, &t.provider),
                 first_letter(&t.title),
                 t.album.trim().to_string(),
                 t.provider.clone(),
@@ -8283,7 +8918,7 @@ impl TishoraApp {
                 17.0,
                 if liked { IC_HEART } else { IC_HEART_O },
                 if liked {
-                    heart_col()
+                    heart_col(&pal)
                 } else if hresp.hovered() {
                     pal.text
                 } else {
@@ -8662,24 +9297,25 @@ impl TishoraApp {
                         let r = Rect::from_min_max(pos2(bx, by), pos2(bx + bw, by + bh));
                         let rr = ui.interact(r, Id::new(("splash-win", i)), Sense::click());
                         let hov = rr.hovered();
+                        let mono = self.pal.mono;
+                        let dark = self.pal.dark;
+                        let base_ink = if mono {
+                            if dark { Color32::WHITE } else { Color32::BLACK }
+                        } else {
+                            Color32::from_rgb(0xdf, 0xe4, 0xff)
+                        };
                         if hov {
-                            p.rect_filled(
-                                r,
-                                CornerRadius::same(8),
-                                if *kind == "close" {
-                                    alpha(Color32::from_rgb(0xd6, 0x3a, 0x45), 0.92 * mul)
-                                } else {
-                                    alpha(Color32::WHITE, 0.10 * btn_a * mul)
-                                },
-                            );
+                            let fill = if *kind == "close" {
+                                alpha(if mono { self.pal.accent } else { Color32::from_rgb(0xd6, 0x3a, 0x45) }, 0.92 * mul)
+                            } else {
+                                alpha(if mono { base_ink } else { Color32::WHITE }, 0.10 * btn_a * mul)
+                            };
+                            p.rect_filled(r, CornerRadius::same(8), fill);
                         }
                         let col = if hov && *kind == "close" {
-                            alpha(Color32::WHITE, mul)
+                            alpha(if mono { self.pal.on_accent } else { Color32::WHITE }, mul)
                         } else {
-                            alpha(
-                                Color32::from_rgb(0xdf, 0xe4, 0xff),
-                                (if hov { 0.95 } else { 0.55 }) * btn_a * mul,
-                            )
+                            alpha(base_ink, (if hov { 0.95 } else { 0.55 }) * btn_a * mul)
                         };
                         let c = r.center();
                         match *kind {
@@ -8739,15 +9375,29 @@ impl TishoraApp {
         let cy = rect.center().y;
         let min_dim = w.min(h);
         let m = |c: Color32, a: f32| alpha(c, a.clamp(0.0, 1.0) * mul);
+        // В чёрно-белых темах заставка теряет цвет: в «Тёмной» остаётся белой на чёрном,
+        // в «Светлой» — наоборот, чёрной на белом.
+        let mono = self.pal.mono;
+        let invert = mono && !self.pal.dark;
+        let tone = |c: Color32| -> Color32 {
+            if !mono {
+                return c;
+            }
+            let l = (0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            Color32::from_gray(if invert { 255 - l } else { l })
+        };
+        let paper = tone(Color32::WHITE);
 
         // --- фон: почти чёрный с глубоким индиго, проявляется из темноты
         let bg_in = smoothstep01(t / 0.5);
-        p.rect_filled(rect, CornerRadius::ZERO, m(Color32::from_rgb(5, 6, 12), 1.0));
+        p.rect_filled(rect, CornerRadius::ZERO, m(tone(Color32::from_rgb(5, 6, 12)), 1.0));
         vgradient(
             p,
             rect,
-            m(Color32::from_rgb(8, 10, 22), bg_in),
-            m(Color32::from_rgb(15, 19, 42), bg_in),
+            m(tone(Color32::from_rgb(8, 10, 22)), bg_in),
+            m(tone(Color32::from_rgb(15, 19, 42)), bg_in),
         );
 
         // Мягкие цветные пятна: индиго за знаком, синий и сиреневый по краям.
@@ -8757,7 +9407,7 @@ impl TishoraApp {
             p,
             pos2(cx, cy - h * 0.03),
             min_dim * 0.72,
-            Color32::from_rgb(0x5d, 0x6b, 0xf2),
+            tone(Color32::from_rgb(0x5d, 0x6b, 0xf2)),
             0.30 * glow_in * breathe * mul,
             0.0,
         );
@@ -8768,7 +9418,7 @@ impl TishoraApp {
                 cy + h * 0.20 + (t * 0.4).cos() * 18.0,
             ),
             min_dim * 0.48,
-            Color32::from_rgb(0x2f, 0x8f, 0xd0),
+            tone(Color32::from_rgb(0x2f, 0x8f, 0xd0)),
             0.13 * glow_in * mul,
             0.0,
         );
@@ -8779,7 +9429,7 @@ impl TishoraApp {
                 cy - h * 0.17 + (t * 0.5).sin() * 16.0,
             ),
             min_dim * 0.44,
-            Color32::from_rgb(0x9a, 0x6b, 0xe6),
+            tone(Color32::from_rgb(0x9a, 0x6b, 0xe6)),
             0.11 * glow_in * mul,
             0.0,
         );
@@ -8795,17 +9445,17 @@ impl TishoraApp {
                 let x = rect.left() + fx * w + (t * 0.25 + fi).sin() * 14.0;
                 let y = rect.bottom() + 30.0 - ((fs * travel + t * (5.0 + 9.0 * fs)) % travel);
                 let tw = 0.35 + 0.65 * (0.5 + 0.5 * (t * (1.1 + fs * 1.8) + fi * 1.7).sin());
-                let col = if i % 3 == 0 {
+                let col = tone(if i % 3 == 0 {
                     Color32::from_rgb(0x9a, 0xd1, 0xc3)
                 } else {
                     Color32::from_rgb(0xcf, 0xd6, 0xff)
-                };
+                });
                 p.circle_filled(pos2(x, y), 0.9 + 1.2 * fs, m(col, 0.30 * tw * dust_in));
             }
         }
 
         // Лёгкая виньетка по краям — взгляд собирается в центре.
-        radial_glow(p, rect.center(), w.max(h) * 0.74, Color32::BLACK, 0.0, 0.40 * bg_in * mul);
+        radial_glow(p, rect.center(), w.max(h) * 0.74, tone(Color32::BLACK), 0.0, 0.40 * bg_in * mul);
 
         // --- композиция: знак, слово-логотип и слоган по центру окна
         let logo_s = (h * 0.20).min(w * 0.24).clamp(84.0, 176.0);
@@ -8840,7 +9490,7 @@ impl TishoraApp {
                 logo_s * 0.80,
                 -2.2 + t * 0.85,
                 1.75,
-                Stroke::new(1.6_f32, m(Color32::from_rgb(0x7d, 0x8b, 0xff), a1)),
+                Stroke::new(1.6_f32, m(tone(Color32::from_rgb(0x7d, 0x8b, 0xff)), a1)),
             );
             stroke_arc(
                 p,
@@ -8848,7 +9498,7 @@ impl TishoraApp {
                 logo_s * 0.97,
                 1.1 - t * 0.62,
                 1.15,
-                Stroke::new(1.2_f32, m(Color32::from_rgb(0x9a, 0xd1, 0xc3), a2)),
+                Stroke::new(1.2_f32, m(tone(Color32::from_rgb(0x9a, 0xd1, 0xc3)), a2)),
             );
             stroke_arc(
                 p,
@@ -8856,7 +9506,7 @@ impl TishoraApp {
                 logo_s * 0.97,
                 3.3 - t * 0.62,
                 0.65,
-                Stroke::new(1.2_f32, m(Color32::from_rgb(0x9a, 0xd1, 0xc3), a2 * 0.55)),
+                Stroke::new(1.2_f32, m(tone(Color32::from_rgb(0x9a, 0xd1, 0xc3)), a2 * 0.55)),
             );
         }
 
@@ -8868,7 +9518,7 @@ impl TishoraApp {
             p.circle_stroke(
                 logo_center,
                 rr,
-                Stroke::new(1.5_f32, m(Color32::from_rgb(0x8e, 0x9b, 0xff), ra)),
+                Stroke::new(1.5_f32, m(tone(Color32::from_rgb(0x8e, 0x9b, 0xff)), ra)),
             );
         }
 
@@ -8879,7 +9529,7 @@ impl TishoraApp {
             p,
             logo_center,
             logo_s * 1.15,
-            Color32::from_rgb(0x7a, 0x88, 0xff),
+            tone(Color32::from_rgb(0x7a, 0x88, 0xff)),
             0.30 * logo_a * mul,
             0.0,
         );
@@ -8889,7 +9539,7 @@ impl TishoraApp {
                 p,
                 &self.logo_mark,
                 Rect::from_center_size(logo_center, vec2(ls, ls)),
-                m(Color32::from_rgb(0xf3, 0xf5, 0xff), logo_a),
+                m(tone(Color32::from_rgb(0xf3, 0xf5, 0xff)), logo_a),
             );
         }
 
@@ -8918,13 +9568,13 @@ impl TishoraApp {
             if a_l > 0.005 {
                 let dy = (1.0 - k) * word_fs * 0.26;
                 let base = mix(
-                    Color32::from_rgb(0xf2, 0xf4, 0xff),
-                    Color32::from_rgb(0xc4, 0xcd, 0xff),
+                    tone(Color32::from_rgb(0xf2, 0xf4, 0xff)),
+                    tone(Color32::from_rgb(0xc4, 0xcd, 0xff)),
                     (i as f32 / 6.0) * 0.45,
                 );
                 let d = (lx + gw * 0.5 - shimmer_x) / (word_fs * 0.62);
                 let sh = (-d * d).exp();
-                let col = mix(base, Color32::WHITE, (sh * 0.95).clamp(0.0, 1.0));
+                let col = mix(base, paper, (sh * 0.95).clamp(0.0, 1.0));
                 let gal = p.layout_no_wrap(ch.to_string(), word_font.clone(), m(col, a_l));
                 p.galley(pos2(lx, word_top + (word_h - gal.size().y) * 0.5 + dy), gal, col);
             }
@@ -8938,10 +9588,10 @@ impl TishoraApp {
             let ly = word_top + word_h + gap2 * 0.28;
             let lr = Rect::from_center_size(pos2(cx, ly), vec2(lw, 2.2));
             let cols = [
-                Color32::from_rgb(0x6c, 0x7c, 0xf0),
-                Color32::from_rgb(0x7d, 0x8b, 0xff),
-                Color32::from_rgb(0x9a, 0xd1, 0xc3),
-                Color32::from_rgb(0x9a, 0xd1, 0xc3),
+                tone(Color32::from_rgb(0x6c, 0x7c, 0xf0)),
+                tone(Color32::from_rgb(0x7d, 0x8b, 0xff)),
+                tone(Color32::from_rgb(0x9a, 0xd1, 0xc3)),
+                tone(Color32::from_rgb(0x9a, 0xd1, 0xc3)),
             ];
             let alphas = [0.0, 0.95, 0.95, 0.0];
             let mut mesh = egui::Mesh::default();
@@ -8974,7 +9624,7 @@ impl TishoraApp {
                 tagline,
                 &tag_font,
                 tag_tracking,
-                m(Color32::from_rgb(0x9d, 0xa6, 0xc9), tag_a * 0.92),
+                m(tone(Color32::from_rgb(0x9d, 0xa6, 0xc9)), tag_a * 0.92),
             );
         }
 
@@ -8985,13 +9635,13 @@ impl TishoraApp {
             let bar_h = 3.0;
             let bar_y = rect.bottom() - (h * 0.095).clamp(44.0, 74.0);
             let track = Rect::from_center_size(pos2(cx, bar_y), vec2(bar_w, bar_h));
-            p.rect_filled(track, CornerRadius::same(2), m(Color32::WHITE, 0.08 * bar_in));
+            p.rect_filled(track, CornerRadius::same(2), m(paper, 0.08 * bar_in));
             let prog = splash_progress(t);
             let fill_w = bar_w * prog;
             if fill_w > 0.5 {
                 let fill_col = mix(
-                    Color32::from_rgb(0x6c, 0x7c, 0xf0),
-                    Color32::from_rgb(0x9a, 0xd1, 0xc3),
+                    tone(Color32::from_rgb(0x6c, 0x7c, 0xf0)),
+                    tone(Color32::from_rgb(0x9a, 0xd1, 0xc3)),
                     prog,
                 );
                 let fill =
@@ -8999,7 +9649,7 @@ impl TishoraApp {
                 p.rect_filled(fill, CornerRadius::same(2), m(fill_col, 0.96 * bar_in));
                 let head = pos2(track.left() + fill_w, bar_y);
                 radial_glow(p, head, 17.0, fill_col, 0.55 * bar_in * mul, 0.0);
-                p.circle_filled(head, 2.6, m(Color32::WHITE, 0.92 * bar_in));
+                p.circle_filled(head, 2.6, m(paper, 0.92 * bar_in));
             }
         }
 
@@ -9011,7 +9661,7 @@ impl TishoraApp {
                 Align2::RIGHT_BOTTOM,
                 format!("v{}", APP_VERSION),
                 f_rg(11.5),
-                m(Color32::from_rgb(0xc8, 0xcf, 0xff), 0.32 * ver_a),
+                m(tone(Color32::from_rgb(0xc8, 0xcf, 0xff)), 0.32 * ver_a),
             );
         }
     }
@@ -9026,7 +9676,7 @@ impl TishoraApp {
             && self.store.local.is_empty()
             && self.store.spotify_links.is_empty();
 
-        let center_fill = self.chrome(self.pal.bg, if self.store.state.dark_mode { 0.72 } else { 0.76 });
+        let center_fill = self.chrome(self.pal.bg, if self.pal.dark { 0.72 } else { 0.76 });
         if self.now_playing {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(center_fill))
@@ -9106,6 +9756,7 @@ impl TishoraApp {
         }
 
         self.wave_settings_window(ctx);
+        self.style_window(ctx);
         self.update_dialog_ui(ctx);
         self.toast_ui(ctx);
     }
